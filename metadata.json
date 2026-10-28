@@ -1,0 +1,6 @@
+{
+  "name": "YALLYMAX TV",
+  "description": "App rasmi ya YALLYMAX TV ya kuonyesha chaneli za runinga moja kwa moja (live streaming), filamu za Bongo na za kimataifa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
