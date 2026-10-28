@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "YALLYMAX TV"
+rootProject.name = "YALLYMAX PLUS TV"
 
 include(":app")

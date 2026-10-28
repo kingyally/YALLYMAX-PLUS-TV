@@ -40,6 +40,10 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -134,6 +138,7 @@ fun AdminPanelScreen(
     ) -> Unit,
     onDeleteChannel: (String) -> Unit,
     onAddChannelByServerId: (serverId: String, category: String, customName: String?) -> Unit = { _, _, _ -> },
+    onSyncAllServerChannels: () -> Unit = {},
     onSendNotification: (title: String, message: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -183,6 +188,7 @@ fun AdminPanelScreen(
                 onAddChannel = onAddChannel,
                 onDeleteChannel = onDeleteChannel,
                 onAddChannelByServerId = onAddChannelByServerId,
+                onSyncAllServerChannels = onSyncAllServerChannels,
                 onSendNotification = onSendNotification,
                 modifier = modifier
             )
@@ -536,11 +542,14 @@ fun AdminDashboardView(
     ) -> Unit,
     onDeleteChannel: (String) -> Unit,
     onAddChannelByServerId: (serverId: String, category: String, customName: String?) -> Unit = { _, _, _ -> },
+    onSyncAllServerChannels: () -> Unit = {},
     onSendNotification: (title: String, message: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var adminTab by remember { mutableIntStateOf(0) } // 0 = Vitengo (Categories), 1 = Chaneli, 2 = Filamu, 3 = Taarifa
     var isAddMovieVisible by remember { mutableStateOf(false) }
+    var channelSearchQuery by remember { mutableStateOf("") }
+    var channelCategoryFilter by remember { mutableStateOf("Zote") }
 
     LazyColumn(
         modifier = modifier
@@ -602,6 +611,77 @@ fun AdminDashboardView(
                     Icon(Icons.Default.Logout, null, tint = CinemaRed, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(text = if (useSwahili) "Toka" else "Logout", color = CinemaRed, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Quick Sync Banner for 82 Channels
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, CinemaRed.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+                colors = CardDefaults.cardColors(containerColor = CinemaCard)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (useSwahili) "⚡ Sawazisha Chaneli Zote 82" else "⚡ Sync All 82 Channels",
+                                color = CinemaGold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(CinemaGreen.copy(alpha = 0.2f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${channels.size}/82",
+                                    color = CinemaGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (useSwahili) "Gusa hapa kupakua na kuhifadhi chaneli zote 82 kutoka server kwenye vitengo vya Home kiotomatiki."
+                            else "Tap to download and save all 82 channels from server into Home categories.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Button(
+                        onClick = onSyncAllServerChannels,
+                        colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("admin_sync_all_channels_btn")
+                    ) {
+                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (useSwahili) "Sawazisha" else "Sync All",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -756,18 +836,111 @@ fun AdminDashboardView(
                 }
 
                 item {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = if (useSwahili) "Orodha ya Chaneli Zote za TV (${channels.size})"
-                        else "All TV Channels (${channels.size})",
-                        color = CinemaGold,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Channel Search and Filter Controls
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = channelSearchQuery,
+                            onValueChange = { channelSearchQuery = it },
+                            placeholder = {
+                                Text(
+                                    if (useSwahili) "Tafuta chaneli (jina au ID)..." else "Search channels (name or ID)...",
+                                    color = TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, tint = CinemaRed, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = {
+                                if (channelSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { channelSearchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Futa", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = CinemaDark,
+                                unfocusedContainerColor = CinemaDark,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = CinemaRed,
+                                unfocusedBorderColor = CinemaBorder
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_channel_search_input")
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Category filter chips
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val filterList = listOf("Zote") + categories
+                            items(filterList) { cat ->
+                                val isSelected = channelCategoryFilter == cat
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (isSelected) CinemaRed else CinemaDark)
+                                        .clickable { channelCategoryFilter = cat }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        color = if (isSelected) Color.White else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                items(channels) { ch ->
+                val filteredChannels = channels.filter { ch ->
+                    val matchesQuery = channelSearchQuery.isBlank() ||
+                            ch.name.contains(channelSearchQuery, ignoreCase = true) ||
+                            ch.id.contains(channelSearchQuery, ignoreCase = true) ||
+                            ch.category.contains(channelSearchQuery, ignoreCase = true)
+                    val matchesCat = channelCategoryFilter == "Zote" ||
+                            ch.category.equals(channelCategoryFilter, ignoreCase = true) ||
+                            ch.category.contains(channelCategoryFilter, ignoreCase = true) ||
+                            channelCategoryFilter.contains(ch.category, ignoreCase = true)
+                    matchesQuery && matchesCat
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (useSwahili) "Orodha ya Chaneli (${filteredChannels.size} kati ya ${channels.size})"
+                            else "Channels List (${filteredChannels.size} of ${channels.size})",
+                            color = CinemaGold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                items(filteredChannels, key = { it.id }) { ch ->
                     AdminChannelRow(
                         channel = ch,
                         useSwahili = useSwahili,

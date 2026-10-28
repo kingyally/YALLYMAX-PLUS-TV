@@ -80,7 +80,7 @@ object UnlimitedChannelService {
                 .url("$BASE_URL/v1/channels")
                 .header("x-api-key", API_KEY)
                 .header("x-package-name", PACKAGE_NAME)
-                .header("User-Agent", "YALLYMAX TV / 1.0 (Android)")
+                .header("User-Agent", "YALLYMAX PLUS TV / 1.0 (Android)")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -118,7 +118,7 @@ object UnlimitedChannelService {
                 .url("$BASE_URL/v1/play?id=$channelId")
                 .header("x-api-key", API_KEY)
                 .header("x-package-name", PACKAGE_NAME)
-                .header("User-Agent", "YALLYMAX TV / 1.0 (Android)")
+                .header("User-Agent", "YALLYMAX PLUS TV / 1.0 (Android)")
                 .build()
 
             client.newCall(request).execute().use { response ->

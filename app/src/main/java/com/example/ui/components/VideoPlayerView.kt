@@ -102,7 +102,7 @@ fun LiveStreamVideoPlayer(
         val currentInfo = streamInfo
         if (currentInfo != null) {
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("YALLYMAX TV / 1.0 (Android)")
+                .setUserAgent("YALLYMAX PLUS TV / 1.0 (Android)")
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(20000)
                 .setAllowCrossProtocolRedirects(true)

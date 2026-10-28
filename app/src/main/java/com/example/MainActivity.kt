@@ -374,6 +374,7 @@ fun SinemaApp(viewModel: MovieViewModel) {
                             onAddChannelByServerId = { sId, cat, name ->
                                 viewModel.addChannelByServerId(sId, cat, name)
                             },
+                            onSyncAllServerChannels = { viewModel.syncAllServerChannels() },
                             onSendNotification = { title, msg ->
                                 viewModel.sendBroadcastNotification(title, msg)
                             }

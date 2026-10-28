@@ -30,6 +30,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val db = AppDatabase.getDatabase(application)
         repository = MovieRepository(db.movieDao())
+        viewModelScope.launch {
+            syncAllServerChannels(silent = true)
+        }
     }
 
     // Reactive movies and channels
@@ -409,7 +412,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 resolution = if (streamType == "dash") "Full HD 1080p" else "HD 720p/1080p",
                 logoUrl = logo,
                 viewersCount = (3000..35000).random(),
-                description = "Chaneli rasmi ya $channelName inayorushwa moja kwa moja kupitia huduma ya YALLYMAX TV.",
+                description = "Chaneli rasmi ya $channelName inayorushwa moja kwa moja kupitia huduma ya YALLYMAX PLUS TV.",
                 serverId = cleanId,
                 streamType = streamType
             )
@@ -452,6 +455,73 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 if (_language.value == "sw") "Chaneli ya '$name' imeongezwa kwa mafanikio!"
                 else "Channel '$name' added successfully!"
             )
+        }
+    }
+
+    fun syncAllServerChannels(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _snackMessage.value = if (_language.value == "sw") "Inaanza kupakua chaneli zote kutoka server..." else "Syncing all channels from server..."
+            }
+            val result = com.example.data.api.UnlimitedChannelService.fetchChannels()
+            result.onSuccess { serverList ->
+                var addedCount = 0
+                for (sc in serverList) {
+                    val cat = mapServerChannelToCategory(sc.id, sc.name)
+                    val channel = Channel(
+                        id = sc.id,
+                        name = sc.name,
+                        category = cat,
+                        currentShow = "Matangazo Mubashara (Live)",
+                        nextShow = "Vipindi Vinavyofuata",
+                        resolution = if (sc.streamType == "dash") "Full HD 1080p" else "HD 720p/1080p",
+                        logoUrl = sc.logoUrl ?: "https://images.unsplash.com/photo-1594909122845-11baa439b7bf?w=400&q=80",
+                        viewersCount = (4000..45000).random(),
+                        description = "Chaneli ya ${sc.name} inayorushwa mubashara kupitia YALLYMAX PLUS TV.",
+                        serverId = sc.id,
+                        streamType = sc.streamType
+                    )
+                    repository.addAdminChannel(channel)
+                    addedCount++
+                }
+                if (!silent) {
+                    showSnack(
+                        if (_language.value == "sw") "Chaneli zote $addedCount zimesawazishwa na ziko tayari kucheza!"
+                        else "All $addedCount channels synced and ready to stream!"
+                    )
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    showSnack("Hitilafu ya kusawazisha: ${err.message}")
+                }
+            }
+        }
+    }
+
+    private fun mapServerChannelToCategory(id: String, name: String): String {
+        val lower = "$id $name".lowercase()
+        return when {
+            lower.contains("sport") || lower.contains("league") || lower.contains("wwe") ||
+            lower.contains("ufc") || lower.contains("barca") || lower.contains("madrid") ||
+            lower.contains("cup") || lower.contains("motor") || lower.contains("fifa") ||
+            lower.contains("tnt") || lower.contains("bein") -> "Michezo (Sports)"
+
+            lower.contains("cartoon") || lower.contains("baby") || lower.contains("kid") ||
+            lower.contains("cbeebies") || lower.contains("bean") || lower.contains("watoto") -> "Uhuishaji & Watoto"
+
+            lower.contains("bongo") || lower.contains("wasafi") || lower.contains("azam-one") ||
+            lower.contains("azam-two") || lower.contains("sinema-zetu") || lower.contains("dodoma") ||
+            lower.contains("crown") || lower.contains("utv") || lower.contains("zbc") -> "Bongo Movies"
+
+            lower.contains("movie") || lower.contains("action") || lower.contains("cinema") ||
+            lower.contains("mbc") || lower.contains("ava") || lower.contains("gravitas") -> "Hollywood Action"
+
+            lower.contains("cnn") || lower.contains("news") || lower.contains("earth") ||
+            lower.contains("history") || lower.contains("nature") || lower.contains("mahaasin") ||
+            lower.contains("muslim") || lower.contains("3abn") || lower.contains("hope") ||
+            lower.contains("ebenezer") || lower.contains("travel") -> "Habari & Taarifa"
+
+            else -> "Burudani & Tamthilia"
         }
     }
 

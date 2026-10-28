@@ -104,7 +104,7 @@ class MovieRepository(private val movieDao: MovieDao) {
                 streamType = entity.streamType
             )
         }
-        customChannels + getInitialChannels()
+        (customChannels + getInitialChannels()).distinctBy { it.id }
     }
 
     suspend fun addAdminMovie(movie: Movie) {

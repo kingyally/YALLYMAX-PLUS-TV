@@ -38,14 +38,23 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -102,14 +111,16 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val useSwahili = language == "sw"
+    var searchQuery by remember { mutableStateOf("") }
+    var activeCategoryFilter by remember { mutableStateOf("Zote") }
 
     // High quality promotional banners designed for top banner carousel
     val promoBanners = remember(movies) {
         listOf(
             PromoBanner(
                 id = "b1",
-                title = "YALLYMAX TV Mubashara 24/7",
-                subtitle = "Burudani ya Chaneli Zote za Ndani na Nje Moja kwa Moja",
+                title = "YALLYMAX PLUS TV Mubashara 24/7",
+                subtitle = "Burudani ya Chaneli Zote 82 za Ndani na Nje Moja kwa Moja",
                 tag = "🔴 LIVE STREAM",
                 imageUrl = "https://images.unsplash.com/photo-1594909122845-11baa439b7bf?w=1200&q=80",
                 isLive = true,
@@ -169,7 +180,7 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(CinemaRed),
                         contentAlignment = Alignment.Center
@@ -185,11 +196,11 @@ fun HomeScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "YALLYMAX",
+                                text = "YALLYMAX PLUS",
                                 color = Color(0xFF111827),
-                                fontSize = 20.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = 1.sp
+                                letterSpacing = 0.5.sp
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Box(
@@ -207,7 +218,7 @@ fun HomeScreen(
                             }
                         }
                         Text(
-                            text = if (useSwahili) "Burudani ya Chaneli & Filamu Mubashara" else "Live TV Channels & Cinema Hub",
+                            text = if (useSwahili) "Mubashara & Filamu | Chaneli 82+ Mtandaoni" else "Live TV Channels & Cinema Hub",
                             color = Color(0xFF6B7280),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
@@ -298,83 +309,239 @@ fun HomeScreen(
             }
         }
 
-        // 2. Banner Section ONLY at the top ("zibaki banner tuh")
+        // 1.5 Interactive Search Bar
         item {
-            HomePromoBannerCarousel(
-                banners = promoBanners,
-                useSwahili = useSwahili,
-                onBannerClick = { banner ->
-                    // Find matching channel or movie to play
-                    val matchedChannel = channels.find { it.category.contains(banner.categoryName, ignoreCase = true) }
-                    if (matchedChannel != null) {
-                        onChannelClick(matchedChannel)
-                    } else if (movies.isNotEmpty()) {
-                        onPlayTrailer(movies.first())
-                    }
-                }
-            )
-        }
-
-        // 3. Dynamic Categories section added from Admin Panel
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Column {
-                    Text(
-                        text = if (useSwahili) "Vitengo vya Runinga & Chaneli" else "TV Channels by Category",
-                        color = Color(0xFF111827),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = if (useSwahili) "Chagua chaneli kulingana na kitengo unachotaka" else "Select a live channel from any category",
-                        color = Color(0xFF6B7280),
-                        fontSize = 12.sp
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFF3F4F6)
-                ) {
-                    Text(
-                        text = "${categories.size} " + if (useSwahili) "Vitengo" else "Categories",
-                        color = Color(0xFF374151),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = if (useSwahili) "Tafuta chaneli (mf. Azam Sport, Wasafi, Premier, Cartoon...)" else "Search channels (Azam Sport, Wasafi, Premier...)",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 12.sp
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Tafuta",
+                            tint = CinemaRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Futa",
+                                    tint = Color(0xFF6B7280),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFFF9FAFB),
+                        unfocusedContainerColor = Color(0xFFF9FAFB),
+                        focusedTextColor = Color(0xFF111827),
+                        unfocusedTextColor = Color(0xFF111827),
+                        focusedBorderColor = CinemaRed,
+                        unfocusedBorderColor = Color(0xFFE5E7EB)
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_search_bar")
+                )
             }
         }
 
-        // 4. Render Each Category and its Channels
-        if (categories.isEmpty()) {
+        // Search Results Mode
+        if (searchQuery.isNotBlank()) {
+            val searchResults = channels.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                        it.id.contains(searchQuery, ignoreCase = true) ||
+                        it.category.contains(searchQuery, ignoreCase = true) ||
+                        it.description.contains(searchQuery, ignoreCase = true)
+            }
+
             item {
-                EmptyCategoriesPlaceholder(useSwahili = useSwahili)
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        text = if (useSwahili) "Matokeo ya Utafutaji: '${searchQuery}' (${searchResults.size})" else "Search Results: '${searchQuery}' (${searchResults.size})",
+                        color = Color(0xFF111827),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (searchResults.isEmpty()) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF9FAFB)),
+                            border = BorderStroke(1.dp, Color(0xFFE5E7EB))
+                        ) {
+                            Text(
+                                text = if (useSwahili) "Hakuna chaneli iliyopatikana yenye jina hilo kati ya chaneli 82." else "No channels found matching this query out of 82 channels.",
+                                color = Color(0xFF6B7280),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(searchResults, key = { "search_${it.id}" }) { ch ->
+                HomeSearchChannelItem(
+                    channel = ch,
+                    useSwahili = useSwahili,
+                    onClick = { onChannelClick(ch) }
+                )
             }
         } else {
-            categories.forEach { categoryName ->
-                // Filter channels assigned to this category
-                val categoryChannels = channels.filter { ch ->
-                    ch.category.equals(categoryName, ignoreCase = true) ||
-                            ch.category.contains(categoryName, ignoreCase = true) ||
-                            categoryName.contains(ch.category, ignoreCase = true)
+            // Normal Home Mode: Banners, Hot Channels, Categories & Shelves
+
+            // 2. Banner Section ONLY at the top ("zibaki banner tuh")
+            item {
+                HomePromoBannerCarousel(
+                    banners = promoBanners,
+                    useSwahili = useSwahili,
+                    onBannerClick = { banner ->
+                        val matchedChannel = channels.find { it.category.contains(banner.categoryName, ignoreCase = true) }
+                        if (matchedChannel != null) {
+                            onChannelClick(matchedChannel)
+                        } else if (movies.isNotEmpty()) {
+                            onPlayTrailer(movies.first())
+                        }
+                    }
+                )
+            }
+
+            // 2.5 Hot Live Channels Carousel
+            item {
+                HotLiveChannelsRow(
+                    channels = channels,
+                    useSwahili = useSwahili,
+                    onChannelClick = onChannelClick
+                )
+            }
+
+            // 3. Category Filter Selector & Header
+            item {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (useSwahili) "Vitengo vya Runinga & Chaneli" else "TV Channels by Category",
+                            color = Color(0xFF111827),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (useSwahili) "Chaneli zote 82 zimegawanywa katika vitengo" else "All 82 channels grouped by category",
+                            color = Color(0xFF6B7280),
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF3F4F6)
+                    ) {
+                        Text(
+                            text = "${channels.size} " + if (useSwahili) "Chaneli" else "Channels",
+                            color = Color(0xFF374151),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
-                item(key = "cat_$categoryName") {
-                    CategoryChannelShelf(
-                        categoryName = categoryName,
-                        channels = categoryChannels,
-                        useSwahili = useSwahili,
-                        onChannelClick = onChannelClick
-                    )
+                // Horizontal Category Filter Pills
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val filterCategories = listOf("Zote") + categories
+                    items(filterCategories) { cat ->
+                        val isSelected = activeCategoryFilter == cat
+                        val count = if (cat == "Zote") channels.size else {
+                            channels.count {
+                                it.category.equals(cat, ignoreCase = true) ||
+                                        it.category.contains(cat, ignoreCase = true) ||
+                                        cat.contains(it.category, ignoreCase = true)
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isSelected) CinemaRed else Color(0xFFF3F4F6),
+                            border = BorderStroke(1.dp, if (isSelected) CinemaRed else Color(0xFFE5E7EB)),
+                            modifier = Modifier.clickable { activeCategoryFilter = cat }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = cat,
+                                    color = if (isSelected) Color.White else Color(0xFF1F2937),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    text = "($count)",
+                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color(0xFF6B7280),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Render Category Shelves
+            val shelvesToDisplay = if (activeCategoryFilter == "Zote") categories else categories.filter {
+                it.equals(activeCategoryFilter, ignoreCase = true) ||
+                        it.contains(activeCategoryFilter, ignoreCase = true) ||
+                        activeCategoryFilter.contains(it, ignoreCase = true)
+            }
+
+            if (shelvesToDisplay.isEmpty() && categories.isEmpty()) {
+                item {
+                    EmptyCategoriesPlaceholder(useSwahili = useSwahili)
+                }
+            } else {
+                shelvesToDisplay.forEach { categoryName ->
+                    val categoryChannels = channels.filter { ch ->
+                        ch.category.equals(categoryName, ignoreCase = true) ||
+                                ch.category.contains(categoryName, ignoreCase = true) ||
+                                categoryName.contains(ch.category, ignoreCase = true)
+                    }
+
+                    item(key = "cat_$categoryName") {
+                        CategoryChannelShelf(
+                            categoryName = categoryName,
+                            channels = categoryChannels,
+                            useSwahili = useSwahili,
+                            onChannelClick = onChannelClick
+                        )
+                    }
                 }
             }
         }
@@ -550,6 +717,288 @@ fun HomePromoBannerCarousel(
                         .width(if (isSelected) 18.dp else 6.dp)
                         .clip(CircleShape)
                         .background(if (isSelected) CinemaRed else Color(0xFFD1D5DB))
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hot Live Channels Row: Displays highlighted popular streams with live pulse tags and viewer counts
+ */
+@Composable
+fun HotLiveChannelsRow(
+    channels: List<Channel>,
+    useSwahili: Boolean,
+    onChannelClick: (Channel) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (channels.isEmpty()) return
+
+    val hotChannels = remember(channels) {
+        val preferred = listOf("azam-sport", "premier-league", "wasafi-tv", "sinema-zetu", "cartoon", "b4u-movies", "dodoma")
+        val featured = channels.filter { ch -> preferred.any { pref -> ch.id.contains(pref, ignoreCase = true) } }
+        if (featured.isNotEmpty()) featured else channels.take(8)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CinemaRed),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Whatshot,
+                        contentDescription = "Hot",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = if (useSwahili) "🔴 Moja kwa Moja Sasa (Hot Live)" else "🔴 Hot Live Channels Now",
+                        color = Color(0xFF111827),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = if (useSwahili) "Chaneli zinazotazamwa zaidi sasa hivi" else "Most watched streams right now",
+                        color = Color(0xFF6B7280),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFFFEF2F2),
+                border = BorderStroke(1.dp, Color(0xFFFEE2E2))
+            ) {
+                Text(
+                    text = "LIVE 24/7",
+                    color = CinemaRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(hotChannels, key = { "hot_${it.id}" }) { channel ->
+                Card(
+                    modifier = Modifier
+                        .width(185.dp)
+                        .clickable { onChannelClick(channel) }
+                        .testTag("hot_channel_${channel.id}"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.5.dp, CinemaRed.copy(alpha = 0.6f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(95.dp)
+                                .background(Color(0xFF111827))
+                        ) {
+                            AsyncImage(
+                                model = channel.logoUrl,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                                        )
+                                    )
+                            )
+                            // Live badge
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(CinemaRed)
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                                Text(
+                                    text = "LIVE",
+                                    color = Color.White,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+
+                            // Viewers count
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = Color.Black.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = "🔥 ${(channel.viewersCount / 1000f * 10).toInt() / 10f}k",
+                                    color = CinemaGold,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = channel.name,
+                                color = Color(0xFF111827),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = channel.currentShow,
+                                color = Color(0xFF6B7280),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Single Search Result Row Item for Real-time channel search
+ */
+@Composable
+fun HomeSearchChannelItem(
+    channel: Channel,
+    useSwahili: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clickable { onClick() }
+            .testTag("search_channel_${channel.id}"),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF1F2937))
+            ) {
+                AsyncImage(
+                    model = channel.logoUrl,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(CinemaRed)
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text("LIVE", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Black)
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${channel.category} • ${channel.resolution}",
+                    color = CinemaRed,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = channel.currentShow,
+                    color = Color(0xFF6B7280),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Button(
+                onClick = onClick,
+                colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = if (useSwahili) "Cheza" else "Play",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
