@@ -1,6 +1,8 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
@@ -13,6 +15,7 @@ import com.example.data.model.LiveStream
 import com.example.data.model.Movie
 import com.example.data.model.MovieCategory
 import com.example.data.repository.MovieRepository
+import com.example.ui.components.TvSubscriptionPlan
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +158,158 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     // User Rating / Review dialog
     private val _reviewingMovie = MutableStateFlow<Movie?>(null)
     val reviewingMovie = _reviewingMovie.asStateFlow()
+
+    // Local Storage for Settings & Subscription
+    private val prefs: SharedPreferences = application.getSharedPreferences("yallymax_tv_prefs", Context.MODE_PRIVATE)
+
+    // Countdown System (1:30 Free Trial)
+    private val _isCountdownEnabled = MutableStateFlow(prefs.getBoolean("countdown_system_enabled", true))
+    val isCountdownEnabled: StateFlow<Boolean> = _isCountdownEnabled.asStateFlow()
+
+    fun toggleCountdownSystem(enabled: Boolean) {
+        prefs.edit().putBoolean("countdown_system_enabled", enabled).apply()
+        _isCountdownEnabled.value = enabled
+        showSnack(
+            if (enabled) "Mfumo wa Countdown (Dakika 1:30) Umewashwa"
+            else "Mfumo wa Countdown Umezimwa (Bure bila kikomo)"
+        )
+    }
+
+    // User Subscription State & Dialog
+    private val _isSubscribed = MutableStateFlow(
+        prefs.getBoolean("is_subscribed", false) || (prefs.getLong("subscribed_until", 0L) > System.currentTimeMillis())
+    )
+    val isSubscribed: StateFlow<Boolean> = _isSubscribed.asStateFlow()
+
+    private val _subscriptionPlan = MutableStateFlow(prefs.getString("subscription_plan", null))
+    val subscriptionPlan: StateFlow<String?> = _subscriptionPlan.asStateFlow()
+
+    private val _isSubscriptionDialogOpen = MutableStateFlow(false)
+    val isSubscriptionDialogOpen: StateFlow<Boolean> = _isSubscriptionDialogOpen.asStateFlow()
+
+    fun openSubscriptionDialog() {
+        _isSubscriptionDialogOpen.value = true
+    }
+
+    fun closeSubscriptionDialog() {
+        _isSubscriptionDialogOpen.value = false
+    }
+
+    fun subscribePackage(planName: String, durationDays: Int, priceTzs: String) {
+        val expiryTime = System.currentTimeMillis() + (durationDays * 24L * 60L * 60L * 1000L)
+        prefs.edit()
+            .putBoolean("is_subscribed", true)
+            .putString("subscription_plan", planName)
+            .putLong("subscribed_until", expiryTime)
+            .apply()
+
+        _isSubscribed.value = true
+        _subscriptionPlan.value = planName
+        _isSubscriptionDialogOpen.value = false
+
+        showSnack("Hongera! Kifurushi cha $planName (TZS $priceTzs) kimewezeshwa! Furahia chaneli zote bila kikomo.")
+        com.example.util.NotificationHelper.showCustomNotification(
+            getApplication(),
+            "👑 Kifurushi Kimewezeshwa: $planName",
+            "Umelipia TZS $priceTzs. Chaneli zote 82+ zipo wazi bila kikomo cha sekunde 90."
+        )
+    }
+
+    // Subscription Plans & Dynamic Pricing Configured by Admin
+    val defaultPlans = listOf(
+        TvSubscriptionPlan(
+            id = "daily",
+            name = "Kifurushi cha Siku 1",
+            days = 1,
+            priceTzs = "1,000",
+            badge = "Muda Mfupi",
+            isPopular = false,
+            benefits = listOf("Chaneli zote 82+ bila kikomo", "Ubora wa HD 1080p na sauti safi", "Saa 24 kamili bila usumbufu")
+        ),
+        TvSubscriptionPlan(
+            id = "weekly",
+            name = "Kifurushi cha Wiki 1",
+            days = 7,
+            priceTzs = "3,500",
+            badge = "Inayofaa Sana",
+            isPopular = false,
+            benefits = listOf("Chaneli zote za michezo & tamthilia", "Hakuna kikomo cha dakika 1:30", "Uangaliaji wa bila kikomo siku 7")
+        ),
+        TvSubscriptionPlan(
+            id = "monthly",
+            name = "Kifurushi cha Mwezi 1",
+            days = 30,
+            priceTzs = "10,000",
+            badge = "Inayopendwa Zaidi ⭐",
+            isPopular = true,
+            benefits = listOf("Mwezi mzima (siku 30) za burudani", "Chaneli zote 82+ na Filamu zote mpya", "Msaada wa haraka masaa 24/7")
+        ),
+        TvSubscriptionPlan(
+            id = "quarterly",
+            name = "Miezi 3 - VIP Master",
+            days = 90,
+            priceTzs = "25,000",
+            badge = "Okoa TZS 5,000 🔥",
+            isPopular = false,
+            benefits = listOf("Siku 90 bila usumbufu wowote", "Ufikiaji VIP wa kila kitu bila matangazo", "Bei nafuu zaidi kwa mwezi")
+        )
+    )
+
+    private fun loadSavedPlans(): List<TvSubscriptionPlan> {
+        return defaultPlans.map { defaultPlan ->
+            val savedPrice = prefs.getString("plan_price_${defaultPlan.id}", null)
+            val savedName = prefs.getString("plan_name_${defaultPlan.id}", null)
+            defaultPlan.copy(
+                priceTzs = savedPrice ?: defaultPlan.priceTzs,
+                name = savedName ?: defaultPlan.name
+            )
+        }
+    }
+
+    private val _subscriptionPlans = MutableStateFlow(loadSavedPlans())
+    val subscriptionPlans: StateFlow<List<TvSubscriptionPlan>> = _subscriptionPlans.asStateFlow()
+
+    fun updatePlanPrice(planId: String, newPriceTzs: String, newName: String? = null) {
+        val cleanPrice = newPriceTzs.trim()
+        if (cleanPrice.isNotEmpty()) {
+            prefs.edit().putString("plan_price_$planId", cleanPrice).apply()
+            if (!newName.isNullOrBlank()) {
+                prefs.edit().putString("plan_name_$planId", newName.trim()).apply()
+            }
+            _subscriptionPlans.value = loadSavedPlans()
+            showSnack("Bei ya kifurushi imebadilishwa kuwa TZS $cleanPrice kikamilifu!")
+        }
+    }
+
+    // HarakaPay API configuration (harakapay.net)
+    val defaultHarakaPayKey = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da"
+    private val _harakaPayApiKey = MutableStateFlow(
+        prefs.getString("harakapay_api_key", null)?.let { saved ->
+            if (saved == "hp_live_948f2c39e0ab417d9" || saved.isBlank()) {
+                prefs.edit().putString("harakapay_api_key", defaultHarakaPayKey).apply()
+                defaultHarakaPayKey
+            } else saved
+        } ?: run {
+            prefs.edit().putString("harakapay_api_key", defaultHarakaPayKey).apply()
+            defaultHarakaPayKey
+        }
+    )
+    val harakaPayApiKey: StateFlow<String> = _harakaPayApiKey.asStateFlow()
+
+    private val _harakaPayMerchantId = MutableStateFlow(
+        prefs.getString("harakapay_merchant_id", "M-KINGALLY-01") ?: "M-KINGALLY-01"
+    )
+    val harakaPayMerchantId: StateFlow<String> = _harakaPayMerchantId.asStateFlow()
+
+    fun updateHarakaPayConfig(apiKey: String, merchantId: String) {
+        prefs.edit()
+            .putString("harakapay_api_key", apiKey.trim())
+            .putString("harakapay_merchant_id", merchantId.trim())
+            .apply()
+        _harakaPayApiKey.value = apiKey.trim()
+        _harakaPayMerchantId.value = merchantId.trim()
+        showSnack("Mipangilio ya HarakaPay (harakapay.net) imehifadhiwa!")
+    }
 
     fun setTab(index: Int) {
         _currentTab.value = index

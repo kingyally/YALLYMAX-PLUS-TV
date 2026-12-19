@@ -85,6 +85,7 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun AuthScreen(
     language: String,
+    isMandatoryGate: Boolean = false,
     onLoginSuccess: (phone: String, pin: String) -> Unit,
     onRegisterSuccess: (phone: String, pin: String, email: String, name: String, photoUrl: String) -> Unit,
     onSkipOrClose: () -> Unit,
@@ -97,7 +98,7 @@ fun AuthScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CinemaBlack)
+            .background(Color.Transparent)
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -134,19 +135,43 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "SINEMA",
+                    text = "YALLYMAX PLUS TV",
                     color = Color.White,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 2.sp
+                    letterSpacing = 1.sp
                 )
 
                 Text(
-                    text = if (useSwahili) "Akaunti ya Filamu & Runinga" else "Cinema & Channels Account",
+                    text = if (useSwahili) "Burudani Bila Kikomo ya Chaneli & Sinema" else "Unlimited TV Channels & Movies",
                     color = CinemaGold,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
+
+                if (isMandatoryGate) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CinemaRed.copy(alpha = 0.15f))
+                            .border(1.dp, CinemaRed.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = if (useSwahili)
+                                "🔒 KUJISAJILI AU KUINGIA NI LAZIMA: Huwezi kuona ndani ya YALLYMAX PLUS TV mpaka ufungue akaunti yako kwanza."
+                            else
+                                "🔒 LOGIN OR REGISTER REQUIRED: You must create an account or sign in to access YALLYMAX PLUS TV.",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -215,13 +240,23 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                TextButton(onClick = onSkipOrClose) {
+                if (!isMandatoryGate) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TextButton(onClick = onSkipOrClose) {
+                        Text(
+                            text = if (useSwahili) "Endelea kama Mgeni (Skip for now)" else "Continue as Guest",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (useSwahili) "Endelea kama Mgeni (Skip for now)" else "Continue as Guest",
+                        text = if (useSwahili) "Akaunti yako inalinda ununuzi wa vifurushi na orodha ya vipindi vyako."
+                        else "Your account protects your active packages and watchlists.",
                         color = TextMuted,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }

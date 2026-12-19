@@ -1,6 +1,6 @@
 {
-  "name": "YALLYMAX PLUS TV",
-  "description": "App rasmi ya YALLYMAX PLUS TV ya kuonyesha chaneli za runinga moja kwa moja (live streaming), filamu za Bongo na za kimataifa.",
+  "name": "YALLYMOVIES PLUS",
+  "description": "App rasmi ya YALLYMOVIES PLUS ya kutazama na kupakua filamu, tamthilia (TV Series, K-Drama, Anime), trailer, na chaneli za TV moja kwa moja.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

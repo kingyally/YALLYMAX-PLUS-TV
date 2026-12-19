@@ -41,6 +41,9 @@ import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -75,10 +78,15 @@ import com.example.data.local.UserAccountEntity
 import com.example.data.model.Channel
 import com.example.data.model.Movie
 import com.example.data.model.MovieCategory
+import com.example.ui.theme.CinemaBorder
+import com.example.ui.theme.CinemaCard
 import com.example.ui.theme.CinemaDark
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaGreen
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 data class PromoBanner(
@@ -160,15 +168,15 @@ fun HomeScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(Color.Transparent)
             .testTag("home_screen_lazy_column")
     ) {
-        // 1. App Top Header Bar (Clean White aesthetic)
+        // 1. App Top Header Bar
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White)
+                    .background(CinemaDark.copy(alpha = 0.85f))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -197,7 +205,7 @@ fun HomeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "YALLYMAX PLUS",
-                                color = Color(0xFF111827),
+                                color = Color.White,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 0.5.sp
@@ -219,7 +227,7 @@ fun HomeScreen(
                         }
                         Text(
                             text = if (useSwahili) "Mubashara & Filamu | Chaneli 82+ Mtandaoni" else "Live TV Channels & Cinema Hub",
-                            color = Color(0xFF6B7280),
+                            color = CinemaGold,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -234,8 +242,8 @@ fun HomeScreen(
                     // Language Toggle
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFFF3F4F6),
-                        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                        color = CinemaDark.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, CinemaBorder),
                         modifier = Modifier
                             .clickable { onToggleLanguage() }
                             .testTag("language_toggle_btn")
@@ -248,12 +256,12 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Translate,
                                 contentDescription = "Lugha",
-                                tint = Color(0xFF374151),
+                                tint = CinemaGold,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = if (useSwahili) "SW" else "EN",
-                                color = Color(0xFF111827),
+                                color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -264,8 +272,8 @@ fun HomeScreen(
                     if (activeUser != null) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFFF3F4F6),
-                            border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                            color = CinemaDark.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, CinemaBorder),
                             modifier = Modifier.clickable { onOpenAuth() }
                         ) {
                             Row(
@@ -283,7 +291,7 @@ fun HomeScreen(
                                 )
                                 Text(
                                     text = activeUser.fullName.split(" ").firstOrNull() ?: activeUser.fullName,
-                                    color = Color(0xFF111827),
+                                    color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -309,9 +317,9 @@ fun HomeScreen(
             }
         }
 
-        // 1.5 Interactive Search Bar
+        // 1.5 Interactive Search Bar & Quick Shortcuts
         item {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -321,7 +329,7 @@ fun HomeScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            text = if (useSwahili) "Tafuta chaneli (mf. Azam Sport, Wasafi, Premier, Cartoon...)" else "Search channels (Azam Sport, Wasafi, Premier...)",
+                            text = if (useSwahili) "Tafuta chaneli (Azam Sport, Wasafi, Premier, Cartoon...)" else "Search 82+ channels (Azam, Wasafi, Premier...)",
                             color = Color(0xFF9CA3AF),
                             fontSize = 12.sp
                         )
@@ -348,18 +356,114 @@ fun HomeScreen(
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFFF9FAFB),
-                        unfocusedContainerColor = Color(0xFFF9FAFB),
-                        focusedTextColor = Color(0xFF111827),
-                        unfocusedTextColor = Color(0xFF111827),
-                        focusedBorderColor = CinemaRed,
-                        unfocusedBorderColor = Color(0xFFE5E7EB)
+                        focusedContainerColor = CinemaDark.copy(alpha = 0.85f),
+                        unfocusedContainerColor = CinemaDark.copy(alpha = 0.85f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = CinemaGold,
+                        unfocusedBorderColor = CinemaBorder
                     ),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("home_search_bar")
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Quick Search Shortcuts Chips
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val quickChips = listOf(
+                        "Azam Sport",
+                        "Premier League",
+                        "Wasafi TV",
+                        "Sinema Zetu",
+                        "Cartoon",
+                        "B4U Movies",
+                        "Dodoma TV"
+                    )
+                    items(quickChips) { chipName ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = CinemaDark.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, CinemaBorder),
+                            modifier = Modifier.clickable {
+                                searchQuery = if (searchQuery == chipName) "" else chipName
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(CinemaRed)
+                                )
+                                Text(
+                                    text = chipName,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Live Broadcast Status Pill Banner
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CinemaDark.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, CinemaRed.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(CinemaRed)
+                            )
+                            Text(
+                                text = if (useSwahili) "Mubashara: Chaneli 82+ Ziko Mtandaoni" else "Live: 82+ Channels Online",
+                                color = CinemaRed,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, null, tint = CinemaGold, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = "Ultra 4K & HD",
+                                color = Color(0xFF4B5563),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -446,24 +550,25 @@ fun HomeScreen(
                     Column {
                         Text(
                             text = if (useSwahili) "Vitengo vya Runinga & Chaneli" else "TV Channels by Category",
-                            color = Color(0xFF111827),
+                            color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = if (useSwahili) "Chaneli zote 82 zimegawanywa katika vitengo" else "All 82 channels grouped by category",
-                            color = Color(0xFF6B7280),
+                            color = CinemaGold,
                             fontSize = 11.sp
                         )
                     }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF3F4F6)
+                        color = CinemaDark.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, CinemaBorder)
                     ) {
                         Text(
                             text = "${channels.size} " + if (useSwahili) "Chaneli" else "Channels",
-                            color = Color(0xFF374151),
+                            color = CinemaGold,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -488,27 +593,41 @@ fun HomeScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = if (isSelected) CinemaRed else Color(0xFFF3F4F6),
-                            border = BorderStroke(1.dp, if (isSelected) CinemaRed else Color(0xFFE5E7EB)),
+                            color = if (isSelected) CinemaRed else CinemaDark.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, if (isSelected) CinemaRed else CinemaBorder),
                             modifier = Modifier.clickable { activeCategoryFilter = cat }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val pillIcon = if (cat == "Zote") Icons.Default.Whatshot else getCategoryIcon(cat)
+                                Icon(
+                                    imageVector = pillIcon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) Color.White else CinemaRed,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
                                     text = cat,
-                                    color = if (isSelected) Color.White else Color(0xFF1F2937),
+                                    color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 )
-                                Text(
-                                    text = "($count)",
-                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color(0xFF6B7280),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) Color.White.copy(alpha = 0.25f) else CinemaCard)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        color = if (isSelected) Color.White else CinemaGold,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -774,13 +893,13 @@ fun HotLiveChannelsRow(
                 Column {
                     Text(
                         text = if (useSwahili) "🔴 Moja kwa Moja Sasa (Hot Live)" else "🔴 Hot Live Channels Now",
-                        color = Color(0xFF111827),
+                        color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         text = if (useSwahili) "Chaneli zinazotazamwa zaidi sasa hivi" else "Most watched streams right now",
-                        color = Color(0xFF6B7280),
+                        color = CinemaGold,
                         fontSize = 11.sp
                     )
                 }
@@ -788,8 +907,8 @@ fun HotLiveChannelsRow(
 
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFFEF2F2),
-                border = BorderStroke(1.dp, Color(0xFFFEE2E2))
+                color = CinemaDark.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, CinemaRed.copy(alpha = 0.5f))
             ) {
                 Text(
                     text = "LIVE 24/7",
@@ -814,8 +933,8 @@ fun HotLiveChannelsRow(
                         .clickable { onChannelClick(channel) }
                         .testTag("hot_channel_${channel.id}"),
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.5.dp, CinemaRed.copy(alpha = 0.6f)),
+                    colors = CardDefaults.cardColors(containerColor = CinemaDark.copy(alpha = 0.85f)),
+                    border = BorderStroke(1.dp, CinemaBorder),
                     elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                 ) {
                     Column {
@@ -823,7 +942,7 @@ fun HotLiveChannelsRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(95.dp)
-                                .background(Color(0xFF111827))
+                                .background(CinemaDark)
                         ) {
                             AsyncImage(
                                 model = channel.logoUrl,
@@ -886,7 +1005,7 @@ fun HotLiveChannelsRow(
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
                                 text = channel.name,
-                                color = Color(0xFF111827),
+                                color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -894,7 +1013,7 @@ fun HotLiveChannelsRow(
                             )
                             Text(
                                 text = channel.currentShow,
-                                color = Color(0xFF6B7280),
+                                color = TextSecondary,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1051,13 +1170,13 @@ fun CategoryChannelShelf(
                 Column {
                     Text(
                         text = categoryName,
-                        color = Color(0xFF111827),
+                        color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "${channels.size} " + if (useSwahili) "Chaneli ndani ya kitengo hiki" else "channels in this category",
-                        color = Color(0xFF6B7280),
+                        color = CinemaGold,
                         fontSize = 11.sp
                     )
                 }
@@ -1066,8 +1185,8 @@ fun CategoryChannelShelf(
             if (channels.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFFEF2F2),
-                    border = BorderStroke(1.dp, Color(0xFFFEE2E2))
+                    color = CinemaDark.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, CinemaRed.copy(alpha = 0.4f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1171,12 +1290,12 @@ fun HomeChannelCard(
 ) {
     Card(
         modifier = modifier
-            .width(220.dp)
+            .width(235.dp)
             .clickable { onClick() }
             .testTag("home_channel_card_${channel.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CinemaDark.copy(alpha = 0.85f)),
+        border = BorderStroke(1.dp, CinemaBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
@@ -1184,9 +1303,9 @@ fun HomeChannelCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(115.dp)
-                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                    .background(Color(0xFF1F2937))
+                    .height(125.dp)
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(Color(0xFF111827))
             ) {
                 AsyncImage(
                     model = channel.logoUrl,
@@ -1202,22 +1321,22 @@ fun HomeChannelCard(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.4f),
+                                    Color.Black.copy(alpha = 0.35f),
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = 0.8f)
+                                    Color.Black.copy(alpha = 0.85f)
                                 )
                             )
                         )
                 )
 
-                // LIVE badge
+                // LIVE badge with white dot
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(CinemaRed)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -1237,8 +1356,8 @@ fun HomeChannelCard(
 
                 // Resolution badge
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = Color.Black.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.75f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
@@ -1248,7 +1367,24 @@ fun HomeChannelCard(
                         color = CinemaGold,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Center Play Button Overlay
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .align(Alignment.Center),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Cheza",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -1260,22 +1396,8 @@ fun HomeChannelCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(CinemaRed),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Tazama",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
                     Text(
-                        text = if (useSwahili) "Tazama Moja kwa Moja" else "Watch Live",
+                        text = if (useSwahili) "Tazama Mubashara" else "Watch Live",
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -1291,9 +1413,9 @@ fun HomeChannelCard(
             ) {
                 Text(
                     text = channel.name,
-                    color = Color(0xFF111827),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1308,7 +1430,7 @@ fun HomeChannelCard(
                         imageVector = Icons.Default.LiveTv,
                         contentDescription = null,
                         tint = CinemaRed,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = "${if (useSwahili) "Sasa" else "Now"}: ${channel.currentShow}",
@@ -1323,7 +1445,7 @@ fun HomeChannelCard(
                 Spacer(modifier = Modifier.height(2.dp))
 
                 Text(
-                    text = "${if (useSwahili) "Inayofuata" else "Next"}: ${channel.nextShow}",
+                    text = "${if (useSwahili) "Baadaye" else "Next"}: ${channel.nextShow}",
                     color = Color(0xFF6B7280),
                     fontSize = 10.sp,
                     maxLines = 1,

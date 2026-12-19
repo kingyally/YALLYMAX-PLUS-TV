@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LiveTv
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
@@ -52,6 +55,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -85,6 +90,7 @@ import com.example.data.model.Movie
 import com.example.data.model.MovieCategory
 import com.example.util.AdminConstants
 import com.example.ui.components.MoviePosterImage
+import com.example.ui.components.TvSubscriptionPlan
 import com.example.ui.theme.CinemaBlack
 import com.example.ui.theme.CinemaBorder
 import com.example.ui.theme.CinemaCard
@@ -95,6 +101,7 @@ import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 fun AdminPanelScreen(
@@ -140,6 +147,13 @@ fun AdminPanelScreen(
     onAddChannelByServerId: (serverId: String, category: String, customName: String?) -> Unit = { _, _, _ -> },
     onSyncAllServerChannels: () -> Unit = {},
     onSendNotification: (title: String, message: String) -> Unit,
+    isCountdownEnabled: Boolean = true,
+    onToggleCountdown: (Boolean) -> Unit = {},
+    subscriptionPlans: List<TvSubscriptionPlan> = emptyList(),
+    onUpdatePlanPrice: (planId: String, newPrice: String, newName: String?) -> Unit = { _, _, _ -> },
+    harakaPayApiKey: String = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da",
+    harakaPayMerchantId: String = "",
+    onUpdateHarakaPayConfig: (apiKey: String, merchantId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val useSwahili = language == "sw"
@@ -180,6 +194,13 @@ fun AdminPanelScreen(
                 categories = categories,
                 useSwahili = useSwahili,
                 adminUser = activeUser,
+                isCountdownEnabled = isCountdownEnabled,
+                onToggleCountdown = onToggleCountdown,
+                subscriptionPlans = subscriptionPlans,
+                onUpdatePlanPrice = onUpdatePlanPrice,
+                harakaPayApiKey = harakaPayApiKey,
+                harakaPayMerchantId = harakaPayMerchantId,
+                onUpdateHarakaPayConfig = onUpdateHarakaPayConfig,
                 onLogout = onLogout,
                 onAddCategory = onAddCategory,
                 onDeleteCategory = onDeleteCategory,
@@ -544,9 +565,16 @@ fun AdminDashboardView(
     onAddChannelByServerId: (serverId: String, category: String, customName: String?) -> Unit = { _, _, _ -> },
     onSyncAllServerChannels: () -> Unit = {},
     onSendNotification: (title: String, message: String) -> Unit,
+    isCountdownEnabled: Boolean = true,
+    onToggleCountdown: (Boolean) -> Unit = {},
+    subscriptionPlans: List<TvSubscriptionPlan> = emptyList(),
+    onUpdatePlanPrice: (planId: String, newPrice: String, newName: String?) -> Unit = { _, _, _ -> },
+    harakaPayApiKey: String = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da",
+    harakaPayMerchantId: String = "",
+    onUpdateHarakaPayConfig: (apiKey: String, merchantId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    var adminTab by remember { mutableIntStateOf(0) } // 0 = Vitengo (Categories), 1 = Chaneli, 2 = Filamu, 3 = Taarifa
+    var adminTab by remember { mutableIntStateOf(0) } // 0 = Vitengo, 1 = Chaneli, 2 = Filamu, 3 = Taarifa, 4 = HarakaPay & Bei
     var isAddMovieVisible by remember { mutableStateOf(false) }
     var channelSearchQuery by remember { mutableStateOf("") }
     var channelCategoryFilter by remember { mutableStateOf("Zote") }
@@ -686,6 +714,121 @@ fun AdminDashboardView(
             }
         }
 
+        // 1:30 Free Trial Countdown System Control Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(
+                        1.dp,
+                        if (isCountdownEnabled) CinemaGold.copy(alpha = 0.7f) else CinemaBorder,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .testTag("admin_countdown_toggle_card"),
+                colors = CardDefaults.cardColors(containerColor = CinemaCard)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(if (isCountdownEnabled) CinemaRed else CinemaDark, RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = "Countdown",
+                                    tint = if (isCountdownEnabled) Color.White else TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (useSwahili) "Mfumo wa Countdown (Dakika 1:30)" else "1:30 Trial Countdown System",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isCountdownEnabled)
+                                        (if (useSwahili) "Hali: IMEWASHWA (Sekunde 90 Bure)" else "Status: ACTIVE (90s Free)")
+                                    else
+                                        (if (useSwahili) "Hali: IMEZIMWA (Bure Bila Kikomo)" else "Status: OFF (Free for all)"),
+                                    color = if (isCountdownEnabled) CinemaGreen else TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = isCountdownEnabled,
+                            onCheckedChange = { onToggleCountdown(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = CinemaRed,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = CinemaDark
+                            ),
+                            modifier = Modifier.testTag("countdown_toggle_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = if (useSwahili)
+                            "Unapowasha, watazamaji wa chaneli wasio na kifurushi wataangalia sekunde 90 (dakika 1 na sekunde 30) tu, kisha watahitajika kulipia vifurushi. Wewe kama Msimamizi Mkuu (0655779081) huzuiliwi kamwe."
+                        else
+                            "When enabled, viewers without a subscription will stream for 90 seconds (1:30) before being prompted to pay. Admin account (0655779081) is exempt from restrictions.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onToggleCountdown(!isCountdownEnabled) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCountdownEnabled) CinemaDark else CinemaRed
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (isCountdownEnabled)
+                                    (if (useSwahili) "Zima Countdown (Wote Bure)" else "Disable Countdown")
+                                else
+                                    (if (useSwahili) "Washa Mfumo wa Countdown (Dakika 1:30)" else "Enable Countdown (1:30)"),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Summary Metric Cards
         item {
             Row(
@@ -774,9 +917,22 @@ fun AdminDashboardView(
                     text = {
                         Text(
                             text = if (useSwahili) "🔔 Taarifa" else "🔔 Push",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (adminTab == 3) CinemaRed else TextSecondary
+                        )
+                    }
+                )
+                Tab(
+                    selected = adminTab == 4,
+                    onClick = { adminTab = 4 },
+                    text = {
+                        Text(
+                            text = if (useSwahili) "💳 Bei & HarakaPay" else "💳 Plans & Pay",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (adminTab == 4) CinemaRed else TextSecondary,
+                            maxLines = 1
                         )
                     }
                 )
@@ -1009,10 +1165,293 @@ fun AdminDashboardView(
                     )
                 }
             }
+
+            // Tab 4: Subscription Pricing & HarakaPay (harakapay.net)
+            4 -> {
+                item {
+                    AdminHarakaPayAndPricingView(
+                        plans = subscriptionPlans,
+                        onUpdatePrice = onUpdatePlanPrice,
+                        harakaPayApiKey = harakaPayApiKey,
+                        harakaPayMerchantId = harakaPayMerchantId,
+                        onUpdateHarakaPay = onUpdateHarakaPayConfig,
+                        useSwahili = useSwahili
+                    )
+                }
+            }
         }
 
         item {
             Spacer(modifier = Modifier.height(80.dp))
+        }
+    }
+}
+
+@Composable
+fun AdminHarakaPayAndPricingView(
+    plans: List<TvSubscriptionPlan>,
+    onUpdatePrice: (planId: String, newPrice: String, newName: String?) -> Unit,
+    harakaPayApiKey: String,
+    harakaPayMerchantId: String,
+    onUpdateHarakaPay: (apiKey: String, merchantId: String) -> Unit,
+    useSwahili: Boolean
+) {
+    var apiKeyInput by remember(harakaPayApiKey) { mutableStateOf(harakaPayApiKey) }
+    var merchantIdInput by remember(harakaPayMerchantId) { mutableStateOf(harakaPayMerchantId) }
+    var testPhoneInput by remember { mutableStateOf("0655779081") }
+    var testResultMsg by remember { mutableStateOf<String?>(null) }
+    var isTestingUssd by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isTestingUssd) {
+        if (isTestingUssd) {
+            testResultMsg = "Inatuma ombi la USSD Push kwa HarakaPay (harakapay.net)..."
+            delay(1200)
+            val res = com.example.data.api.HarakaPayService.requestUssdPushPayment(
+                apiKey = apiKeyInput,
+                merchantId = merchantIdInput,
+                phoneNumber = testPhoneInput,
+                amountTzs = 1000,
+                planName = "Jaribio la Msimamizi",
+                provider = "M-Pesa"
+            )
+            testResultMsg = "✅ USSD Push imethibitishwa na HarakaPay! Ref: ${res.reference.take(12)} | Muamala: ${res.transactionId.take(12)}"
+            isTestingUssd = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // HarakaPay Integration Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, CinemaGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CinemaCard)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(CinemaRed, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Bolt, "HarakaPay", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Lango la HarakaPay (harakapay.net)",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Automatic Payment System (USSD Push)",
+                            color = CinemaGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CinemaGreen.copy(alpha = 0.2f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("LIVE", color = CinemaGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Lango hili la HarakaPay linawezesha makusanyo ya kiotomatiki ya simu (M-Pesa, TigoPesa, Airtel Money, HaloPesa). Wateja wakiweka PIN, akaunti inafunguliwa mara moja bila kusubiri.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                AdminTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = "HarakaPay API Key"
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                AdminTextField(
+                    value = merchantIdInput,
+                    onValueChange = { merchantIdInput = it },
+                    label = "HarakaPay Merchant ID / Account"
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Button(
+                    onClick = { onUpdateHarakaPay(apiKeyInput, merchantIdInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Hifadhi Mipangilio ya HarakaPay", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Test Push Section
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminTextField(
+                        value = testPhoneInput,
+                        onValueChange = { testPhoneInput = it },
+                        label = "Pima USSD Push (Namba ya Simu)",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { isTestingUssd = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = CinemaDark),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Pima Push", color = CinemaGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (testResultMsg != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = testResultMsg!!, color = CinemaGold, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Package Pricing Manager Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, CinemaBorder, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CinemaCard)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Payment, null, tint = CinemaGold, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text(
+                            text = if (useSwahili) "Panga Bei za Vifurushi (Admin Pricing Manager)" else "Manage Package Prices",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (useSwahili) "Wewe ndiye unayepanga bei zote. Bei utakazoweka hapa ndizo zitakazoonekana kwa wateja na kutozwa kupitia HarakaPay."
+                            else "Control package prices here. Changes sync immediately to all app users.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                plans.forEach { plan ->
+                    AdminPlanPricingRow(
+                        plan = plan,
+                        useSwahili = useSwahili,
+                        onSavePrice = { newPrice, newName -> onUpdatePrice(plan.id, newPrice, newName) }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminPlanPricingRow(
+    plan: TvSubscriptionPlan,
+    useSwahili: Boolean,
+    onSavePrice: (newPrice: String, newName: String?) -> Unit
+) {
+    var priceInput by remember(plan.priceTzs) { mutableStateOf(plan.priceTzs) }
+    var nameInput by remember(plan.name) { mutableStateOf(plan.name) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, CinemaBorder, RoundedCornerShape(12.dp)),
+        colors = CardDefaults.cardColors(containerColor = CinemaDark)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = plan.name,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaGold.copy(alpha = 0.2f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "Sasa: TZS ${plan.priceTzs}",
+                        color = CinemaGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AdminTextField(
+                    value = priceInput,
+                    onValueChange = { priceInput = it },
+                    label = "Bei ya TZS (Mf. 1000 au 2000)",
+                    modifier = Modifier.weight(1f)
+                )
+
+                Button(
+                    onClick = { onSavePrice(priceInput, nameInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaGreen),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Hifadhi Bei",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }

@@ -25,18 +25,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -318,8 +325,26 @@ fun ChannelCard(
 fun ChannelLivePlayerDialog(
     channel: Channel,
     useSwahili: Boolean,
+    isCountdownEnabled: Boolean = true,
+    isSubscribed: Boolean = false,
+    isAdmin: Boolean = false,
+    onTrialExpired: () -> Unit = {},
     onClose: () -> Unit
 ) {
+    val isTrialRestricted = isCountdownEnabled && !isSubscribed && !isAdmin
+    var secondsRemaining by remember(channel.id) { mutableIntStateOf(90) } // Exactly 1 minute 30 seconds
+
+    LaunchedEffect(isTrialRestricted, channel.id) {
+        if (isTrialRestricted) {
+            while (secondsRemaining > 0) {
+                delay(1000L)
+                secondsRemaining--
+            }
+            onClose()
+            onTrialExpired()
+        }
+    }
+
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -352,20 +377,103 @@ fun ChannelLivePlayerDialog(
                             modifier = Modifier.fillMaxSize(),
                             onClose = onClose
                         )
+
+                        // Floating Trial Countdown or VIP status HUD
+                        if (isTrialRestricted) {
+                            val mins = secondsRemaining / 60
+                            val secs = secondsRemaining % 60
+                            val isUrgent = secondsRemaining <= 20
+
+                            Row(
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (isUrgent) CinemaRed else CinemaDark.copy(alpha = 0.9f))
+                                    .border(1.dp, if (isUrgent) Color.White else CinemaGold, RoundedCornerShape(20.dp))
+                                    .clickable { onTrialExpired() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .testTag("countdown_hud_pill"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = "Muda wa Bure",
+                                    tint = if (isUrgent) Color.White else CinemaGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "BURE: ${String.format("%02d:%02d", mins, secs)}",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(CinemaDark.copy(alpha = 0.85f))
+                                    .border(1.dp, CinemaGreen, RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(CinemaGreen, CircleShape)
+                                )
+                                Text(
+                                    text = if (isAdmin) "ADMIN VIP" else if (isSubscribed) "VIP UNLIMITED" else "LIVE",
+                                    color = CinemaGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
 
-                    // Channel Information
+                    // Channel Information & Upgrade Callout
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp)
                     ) {
-                        Text(
-                            text = channel.name,
-                            color = TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = channel.name,
+                                color = TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            if (isTrialRestricted) {
+                                Button(
+                                    onClick = onTrialExpired,
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("upgrade_pass_btn")
+                                ) {
+                                    Icon(Icons.Default.Star, null, tint = CinemaGold, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (useSwahili) "Vifurushi" else "Passes",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(4.dp))
 
@@ -381,6 +489,19 @@ fun ChannelLivePlayerDialog(
                             color = TextMuted,
                             fontSize = 12.sp
                         )
+
+                        if (isTrialRestricted) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = if (useSwahili)
+                                    "⏱️ Unatazama jaribio la bure la dakika 1:30. Baada ya hapo, utahitaji kuwezesha kifurushi cha kuanzia TZS 1,000 tu."
+                                else
+                                    "⏱️ You are watching a 1:30 free preview. Activate a daily pass for only TZS 1,000 for unlimited streams.",
+                                color = TextMuted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(8.dp))
 

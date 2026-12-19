@@ -90,6 +90,9 @@ fun MovieProfileScreen(
     onLogout: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     onExploreMovies: () -> Unit,
+    isSubscribed: Boolean = false,
+    subscriptionPlan: String? = null,
+    onOpenSubscription: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val useSwahili = language == "sw"
@@ -181,6 +184,56 @@ fun MovieProfileScreen(
                                     Icon(Icons.Default.Email, null, tint = CinemaGold, modifier = Modifier.size(11.dp))
                                     Text(text = activeUser.email, color = TextMuted, fontSize = 10.sp, maxLines = 1)
                                 }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Active Subscription / Plan Status Bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CinemaDark)
+                                .border(1.dp, if (isSubscribed) CinemaGold else CinemaBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = if (useSwahili) "Hali ya Kifurushi" else "Subscription Status",
+                                    color = TextMuted,
+                                    fontSize = 10.sp
+                                )
+                                Text(
+                                    text = if (isSubscribed)
+                                        (subscriptionPlan ?: "VIP Pass - Imewezeshwa")
+                                    else
+                                        (if (useSwahili) "Bila Kifurushi (Dakika 1:30 Bure)" else "Free Trial (1:30)"),
+                                    color = if (isSubscribed) CinemaGreen else CinemaGold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Button(
+                                onClick = onOpenSubscription,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSubscribed) CinemaBorder else CinemaRed
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("profile_upgrade_subscription_btn")
+                            ) {
+                                Text(
+                                    text = if (isSubscribed)
+                                        (if (useSwahili) "Ongeza Muda" else "Extend")
+                                    else
+                                        (if (useSwahili) "Lipia Kifurushi" else "Subscribe"),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 

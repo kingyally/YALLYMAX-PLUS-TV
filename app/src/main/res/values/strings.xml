@@ -1,3 +1,13 @@
 <resources>
-    <string name="app_name">YALLYMAX PLUS TV</string>
+    <string name="app_name">YALLYMOVIES PLUS</string>
+    <string name="nav_home">Nyumbani</string>
+    <string name="nav_explore">Gundua</string>
+    <string name="nav_search">Tafuta</string>
+    <string name="nav_channels">TV Live</string>
+    <string name="nav_profile">Akaunti</string>
+    <string name="watch_now">Tazama Sasa</string>
+    <string name="watch_trailer">Trailer</string>
+    <string name="download">Pakua</string>
+    <string name="retry">Jaribu Tena</string>
+    <string name="load_more">Ona Zaidi</string>
 </resources>

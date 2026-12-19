@@ -66,7 +66,7 @@ data class PlayStreamInfo(
 object UnlimitedChannelService {
     private const val TAG = "UnlimitedChannelService"
     private const val BASE_URL = "https://unlimited-server.vercel.app"
-    const val API_KEY = "sf_ieNlIWRLt9mKNgp164TGSfhW3VUXDsb0JMiXJRO6Q4"
+    const val API_KEY = "sf_weSiIMK4O1AtjwcWXqCKWiuTVv1PSOZTO4sKVEzGgQ"
     const val PACKAGE_NAME = "com.kingally.app"
 
     private val client = OkHttpClient.Builder()
