@@ -1,6 +1,10 @@
 package com.example
 
 import android.os.Bundle
+import coil.Coil
+import coil.ImageLoader
+import com.example.data.api.UnlimitedChannelService
+import okhttp3.OkHttpClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,8 +16,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.navigationBars
@@ -47,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +67,7 @@ import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChannelLivePlayerDialog
 import com.example.ui.screens.ChannelsScreen
+import com.example.ui.screens.ForceUpdateGateScreen
 import com.example.ui.screens.MovieDetailScreen
 import com.example.ui.screens.MovieProfileScreen
 import com.example.ui.screens.YallyDetailScreen
@@ -67,6 +76,7 @@ import com.example.ui.screens.YallyHomeScreen
 import com.example.ui.screens.YallySearchScreen
 import com.example.ui.screens.YallyStaffDialog
 import com.example.ui.theme.CinemaDark
+import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.SinemaTheme
 import com.example.ui.theme.TextMuted
@@ -77,6 +87,14 @@ import com.example.util.AdminConstants
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.signInWithGoogleInteractive
+import com.example.util.NotificationHelper
+import com.example.util.YallyFirebaseMessagingService
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -85,6 +103,44 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Scoped Coil ImageLoader: sends x-api-key strictly to unlimitedtv.online so server covers/logos load.
+        val coilClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host
+                val updated = if (host.equals(UnlimitedChannelService.BASE_HOST, ignoreCase = true) ||
+                    host.endsWith(".${UnlimitedChannelService.BASE_HOST}", ignoreCase = true)
+                ) {
+                    req.newBuilder()
+                        .header("x-api-key", UnlimitedChannelService.API_KEY)
+                        .header("User-Agent", UnlimitedChannelService.USER_AGENT)
+                        .build()
+                } else {
+                    req
+                }
+                chain.proceed(updated)
+            }
+            .build()
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .okHttpClient(coilClient)
+                .memoryCache {
+                    coil.memory.MemoryCache.Builder(this)
+                        .maxSizePercent(0.20)
+                        .build()
+                }
+                .diskCache {
+                    coil.disk.DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(64L * 1024L * 1024L)
+                        .build()
+                }
+                .allowRgb565(true)
+                .crossfade(true)
+                .build()
+        )
+        NotificationHelper.createNotificationChannel(this)
+        YallyFirebaseMessagingService.subscribeToAllUsersTopic()
         enableEdgeToEdge()
         setContent {
             SinemaTheme {
@@ -104,9 +160,35 @@ fun SinemaApp(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val isGoogleSignInLoading by viewModel.isGoogleSignInLoading.collectAsStateWithLifecycle()
+
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val resumedUser = attemptAutoSignIn(context)
+        if (resumedUser != null) {
+            viewModel.onGoogleSignInSuccess(resumedUser, silent = true)
+        }
+    }
+
+    val launchGoogleSignIn: () -> Unit = {
+        viewModel.setGoogleSignInLoading(true)
+        coroutineScope.launch {
+            val result = signInWithGoogleInteractive(context)
+            result.onSuccess { firebaseUser ->
+                viewModel.onGoogleSignInSuccess(firebaseUser, silent = false)
+            }.onFailure { err ->
+                if (err is GetCredentialCancellationException) {
+                    viewModel.setGoogleSignInLoading(false)
+                } else {
+                    viewModel.onGoogleSignInError(
+                        err.message ?: "Imeshindikana kuingia na Google. Jaribu tena."
+                    )
+                }
+            }
         }
     }
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
@@ -115,6 +197,14 @@ fun SinemaApp(
     val selectedMovie by viewModel.selectedMovie.collectAsStateWithLifecycle()
 
     val activeUser by viewModel.activeUser.collectAsStateWithLifecycle()
+    val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
+    val sentNotifications by viewModel.sentNotifications.collectAsStateWithLifecycle()
+    val paymentTransactions by viewModel.paymentTransactions.collectAsStateWithLifecycle()
+    val appUpdateConfig by viewModel.appUpdateConfig.collectAsStateWithLifecycle()
+    val isForceUpdateRequired by viewModel.isForceUpdateRequired.collectAsStateWithLifecycle()
+    val isCheckingAppUpdate by viewModel.isCheckingAppUpdate.collectAsStateWithLifecycle()
+    val lastUpdateCheckMessage by viewModel.lastUpdateCheckMessage.collectAsStateWithLifecycle()
+    val forceUpdatePreviewConfig by viewModel.forceUpdatePreviewConfig.collectAsStateWithLifecycle()
     val isAuthScreenOpen by viewModel.isAuthScreenOpen.collectAsStateWithLifecycle()
 
     val isCountdownEnabled by viewModel.isCountdownEnabled.collectAsStateWithLifecycle()
@@ -218,7 +308,7 @@ fun SinemaApp(
         }
     }
 
-    val hasAdminAccess = activeUser != null && AdminConstants.isAdminPhone(activeUser?.phoneNumber)
+    val hasAdminAccess = activeUser != null && AdminConstants.isAdminUser(activeUser?.phoneNumber, activeUser?.email)
 
     LaunchedEffect(hasAdminAccess, currentTab) {
         if (currentTab == 5 && !hasAdminAccess) {
@@ -241,7 +331,17 @@ fun SinemaApp(
                 .background(Color.Black.copy(alpha = 0.50f))
         )
 
-        if (activeUser == null) {
+        if (isForceUpdateRequired || forceUpdatePreviewConfig != null) {
+            val isPreview = !isForceUpdateRequired && forceUpdatePreviewConfig != null
+            ForceUpdateGateScreen(
+                config = forceUpdatePreviewConfig ?: appUpdateConfig,
+                isChecking = isCheckingAppUpdate,
+                useSwahili = useSwahili,
+                isPreviewMode = isPreview,
+                onCheckAgain = { viewModel.checkForAppUpdate(silent = false) },
+                onClosePreview = { viewModel.closeForceUpdatePreview() }
+            )
+        } else if (activeUser == null) {
             // Mandatory Auth Gate: Nobody can access or view inside the app without registering / logging in
             Box(
                 modifier = Modifier
@@ -251,6 +351,8 @@ fun SinemaApp(
                 AuthScreen(
                     language = language,
                     isMandatoryGate = true,
+                    isGoogleSignInLoading = isGoogleSignInLoading,
+                    onGoogleSignInClick = launchGoogleSignIn,
                     onLoginSuccess = { phone, pin -> viewModel.loginUser(phone, pin) },
                     onRegisterSuccess = { phone, pin, email, name, photoUrl ->
                         viewModel.registerUser(phone, pin, email, name, photoUrl)
@@ -271,13 +373,33 @@ fun SinemaApp(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (selectedMovie == null && activeApiItem == null && activeStreamSession == null && activeStaff == null && activeLiveStream == null && activeChannel == null && !isAuthScreenOpen) {
-                    NavigationBar(
-                        containerColor = CinemaDark.copy(alpha = 0.94f),
-                        tonalElevation = 8.dp,
+                    Column(
                         modifier = Modifier
-                            .testTag("bottom_nav_bar")
-                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .fillMaxWidth()
+                            .background(CinemaDark.copy(alpha = 0.96f))
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            CinemaRed.copy(alpha = 0.7f),
+                                            CinemaGold.copy(alpha = 0.65f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier
+                                .testTag("bottom_nav_bar")
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
                         val navItems = listOf(
                             NavTabItem(
                                 tabIndex = 0,
@@ -336,7 +458,10 @@ fun SinemaApp(
                                 Text(
                                     text = if (useSwahili) item.labelSwahili else item.labelEnglish,
                                     fontSize = 10.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
@@ -349,9 +474,10 @@ fun SinemaApp(
                             modifier = Modifier.testTag(item.testTag)
                         )
                     }
+                        }
+                    }
                 }
             }
-        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -363,6 +489,8 @@ fun SinemaApp(
                 // Register and Login Screen
                 AuthScreen(
                     language = language,
+                    isGoogleSignInLoading = isGoogleSignInLoading,
+                    onGoogleSignInClick = launchGoogleSignIn,
                     onLoginSuccess = { phone, pin -> viewModel.loginUser(phone, pin) },
                     onRegisterSuccess = { phone, pin, email, name, photoUrl ->
                         viewModel.registerUser(phone, pin, email, name, photoUrl)
@@ -455,7 +583,8 @@ fun SinemaApp(
                             activeChannel = activeChannel,
                             language = language,
                             onChannelClick = { viewModel.openChannel(it) },
-                            onCloseChannel = { viewModel.closeChannel() }
+                            onCloseChannel = { viewModel.closeChannel() },
+                            onRefreshChannels = { viewModel.syncAllServerChannels(silent = false) }
                         )
 
                         4 -> MovieProfileScreen(
@@ -514,7 +643,17 @@ fun SinemaApp(
                             onUpdatePlanPrice = { id, price, name -> viewModel.updatePlanPrice(id, price, name) },
                             harakaPayApiKey = harakaPayApiKey,
                             harakaPayMerchantId = harakaPayMerchantId,
-                            onUpdateHarakaPayConfig = { key, mId -> viewModel.updateHarakaPayConfig(key, mId) }
+                            onUpdateHarakaPayConfig = { key, mId -> viewModel.updateHarakaPayConfig(key, mId) },
+                            allUsers = allUsers,
+                            sentNotifications = sentNotifications,
+                            paymentTransactions = paymentTransactions,
+                            appUpdateConfig = appUpdateConfig,
+                            isCheckingAppUpdate = isCheckingAppUpdate,
+                            lastUpdateCheckMessage = lastUpdateCheckMessage,
+                            onSaveAppUpdateConfig = { cfg -> viewModel.saveAppUpdateConfig(cfg) },
+                            onTestAppUpdateUrl = { url -> viewModel.checkForAppUpdate(overrideUrl = url, silent = false) },
+                            onPreviewForceUpdate = { cfg -> viewModel.openForceUpdatePreview(cfg) },
+                            onDeleteUser = { phone -> viewModel.deleteUserAccount(phone) }
                         )
                     }
                 }
@@ -645,6 +784,9 @@ fun SinemaApp(
                     useSwahili = useSwahili,
                     onSubscribe = { planName, days, price ->
                         viewModel.subscribePackage(planName, days, price)
+                    },
+                    onPaymentEvent = { orderId, phone, planName, provider, amountTzs, status ->
+                        viewModel.recordPaymentTransaction(orderId, phone, planName, provider, amountTzs, status)
                     },
                     onDismiss = { viewModel.closeSubscriptionDialog() }
                 )

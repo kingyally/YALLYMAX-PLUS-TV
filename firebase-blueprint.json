@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "CloudUserProfile": {
+      "title": "CloudUserProfile",
+      "description": "Durable user account profile and active subscription state synced across app updates and devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile (immutable)." },
+        "fullName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "User email address from Google Sign-In or profile." },
+        "phoneNumber": { "type": "string", "description": "Optional Tanzania phone number for mobile payments." },
+        "photoUrl": { "type": "string", "description": "Profile avatar URL." },
+        "subscriptionActive": { "type": "boolean", "description": "Whether the user currently has an active paid package." },
+        "subscriptionPlan": { "type": "string", "description": "Name of the active or last paid package." },
+        "subscribedUntilMillis": { "type": "integer", "description": "Epoch millis when the paid package expires." },
+        "createdAt": { "type": "timestamp", "description": "Server timestamp when profile was first created (immutable)." },
+        "updatedAt": { "type": "timestamp", "description": "Server timestamp of the latest profile update." }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "email",
+        "phoneNumber",
+        "photoUrl",
+        "subscriptionActive",
+        "subscriptionPlan",
+        "subscribedUntilMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPaymentRecord": {
+      "title": "CloudPaymentRecord",
+      "description": "Subscription payment transaction record visible to its owner and the verified Admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the paying user (immutable)." },
+        "orderId": { "type": "string", "description": "Payment gateway order reference (immutable)." },
+        "phoneNumber": { "type": "string", "description": "Mobile money phone number used for payment." },
+        "planName": { "type": "string", "description": "Subscription plan purchased." },
+        "provider": { "type": "string", "description": "Mobile network provider (e.g., M-Pesa, Tigo Pesa, Airtel Money)." },
+        "amountTzs": { "type": "integer", "description": "Payment amount in Tanzanian Shillings." },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed", "failed", "timeout"],
+          "description": "Lifecycle status of the payment transaction."
+        },
+        "createdAt": { "type": "timestamp", "description": "Server timestamp when transaction started (immutable)." },
+        "updatedAt": { "type": "timestamp", "description": "Server timestamp of the latest status update." }
+      },
+      "required": [
+        "userId",
+        "orderId",
+        "phoneNumber",
+        "planName",
+        "provider",
+        "amountTzs",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBroadcastNotification": {
+      "title": "CloudBroadcastNotification",
+      "description": "Admin broadcast announcement synced in real time to all signed-in app users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Notification headline." },
+        "message": { "type": "string", "description": "Notification body text." },
+        "createdBy": { "type": "string", "description": "Firebase Auth UID of the verified Admin sender." },
+        "createdAt": { "type": "timestamp", "description": "Server timestamp when broadcast was published." }
+      },
+      "required": ["title", "message", "createdBy", "createdAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/CloudUserProfile" },
+      "description": "Per-user profile and subscription document readable by owner or verified admin."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CloudPaymentRecord" },
+      "description": "Top-level payment transaction records queryable by owner (where userId == uid) or verified admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/CloudBroadcastNotification" },
+      "description": "Broadcast notifications readable by signed-in users and writable only by verified admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "type": "object" },
+      "description": "Server-managed admin registry; client read-own only, write denied."
+    }
+  }
+}

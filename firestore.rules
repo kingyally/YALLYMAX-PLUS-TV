@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'kingyally25@gmail.com'
+          && request.auth.token.email_verified == true)
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPastOrNowTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'userId',
+          'fullName',
+          'email',
+          'phoneNumber',
+          'photoUrl',
+          'subscriptionActive',
+          'subscriptionPlan',
+          'subscribedUntilMillis',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'fullName',
+          'email',
+          'phoneNumber',
+          'photoUrl',
+          'subscriptionActive',
+          'subscriptionPlan',
+          'subscribedUntilMillis',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() <= 160
+        && data.phoneNumber is string && data.phoneNumber.size() <= 30
+        && data.photoUrl is string && data.photoUrl.size() <= 600
+        && data.subscriptionActive is bool
+        && data.subscriptionPlan is string && data.subscriptionPlan.size() <= 100
+        && data.subscribedUntilMillis is int
+        && data.subscribedUntilMillis >= 0
+        && data.subscribedUntilMillis <= 9999999999999
+        && isValidPastOrNowTimestamp(data.createdAt)
+        && isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'userId',
+          'orderId',
+          'phoneNumber',
+          'planName',
+          'provider',
+          'amountTzs',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'orderId',
+          'phoneNumber',
+          'planName',
+          'provider',
+          'amountTzs',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 120
+        && data.phoneNumber is string && data.phoneNumber.size() <= 30
+        && data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100
+        && data.provider is string && data.provider.size() <= 60
+        && data.amountTzs is int && data.amountTzs >= 0 && data.amountTzs <= 100000000
+        && data.status in ['pending', 'completed', 'failed', 'timeout']
+        && isValidPastOrNowTimestamp(data.createdAt)
+        && isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().userId == userId;
+
+      allow update: if isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidUser(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'email',
+          'phoneNumber',
+          'photoUrl',
+          'subscriptionActive',
+          'subscriptionPlan',
+          'subscribedUntilMillis',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId)
+        && isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin());
+
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(paymentId)
+        && isSignedIn()
+        && isValidPayment(incoming())
+        && incoming().userId == request.auth.uid;
+
+      allow update: if isValidId(paymentId)
+        && isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin())
+        && isValidPayment(incoming())
+        && incoming().userId == existing().userId
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'phoneNumber',
+          'planName',
+          'provider',
+          'amountTzs',
+          'status',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'message', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['title', 'message', 'createdBy', 'createdAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && isValidId(data.createdBy)
+        && isValidPastOrNowTimestamp(data.createdAt);
+    }
+
+    match /notifications/{notificationId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(notificationId)
+        && isAdmin()
+        && isValidNotification(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, write: if false;
+    }
+  }
+}

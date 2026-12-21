@@ -855,8 +855,11 @@ fun HotLiveChannelsRow(
     if (channels.isEmpty()) return
 
     val hotChannels = remember(channels) {
-        val preferred = listOf("azam-sport", "premier-league", "wasafi-tv", "sinema-zetu", "cartoon", "b4u-movies", "dodoma")
-        val featured = channels.filter { ch -> preferred.any { pref -> ch.id.contains(pref, ignoreCase = true) } }
+        val preferred = listOf("azamsport", "azam", "premier", "wasafi", "sinema", "cartoon", "b4u", "dodoma", "sport")
+        val featured = channels.filter { ch ->
+            val compactId = ch.id.lowercase().replace("-", "").replace("_", "")
+            preferred.any { pref -> compactId.contains(pref) || ch.name.contains(pref, ignoreCase = true) }
+        }
         if (featured.isNotEmpty()) featured else channels.take(8)
     }
 

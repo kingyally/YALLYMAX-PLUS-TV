@@ -98,6 +98,12 @@ import com.example.ui.theme.CinemaDark
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaGreen
 import com.example.ui.theme.CinemaRed
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.People
+import com.example.data.api.AppUpdateConfig
+import com.example.ui.viewmodel.PaymentTransactionRecord
+import com.example.ui.viewmodel.SentNotificationRecord
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -154,12 +160,22 @@ fun AdminPanelScreen(
     harakaPayApiKey: String = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da",
     harakaPayMerchantId: String = "",
     onUpdateHarakaPayConfig: (apiKey: String, merchantId: String) -> Unit = { _, _ -> },
+    allUsers: List<UserAccountEntity> = emptyList(),
+    sentNotifications: List<SentNotificationRecord> = emptyList(),
+    paymentTransactions: List<PaymentTransactionRecord> = emptyList(),
+    appUpdateConfig: AppUpdateConfig = AppUpdateConfig(),
+    isCheckingAppUpdate: Boolean = false,
+    lastUpdateCheckMessage: String? = null,
+    onSaveAppUpdateConfig: (AppUpdateConfig) -> Unit = {},
+    onTestAppUpdateUrl: (String) -> Unit = {},
+    onPreviewForceUpdate: (AppUpdateConfig) -> Unit = {},
+    onDeleteUser: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val useSwahili = language == "sw"
 
     // Restriction Rule: Admin Panel is strictly visible and accessible for account 0655779081 only!
-    val isDesignatedAdmin = activeUser != null && AdminConstants.isAdminPhone(activeUser.phoneNumber)
+    val isDesignatedAdmin = activeUser != null && AdminConstants.isAdminUser(activeUser.phoneNumber, activeUser.email)
 
     if (activeUser == null) {
         // No user logged in
@@ -211,6 +227,16 @@ fun AdminPanelScreen(
                 onAddChannelByServerId = onAddChannelByServerId,
                 onSyncAllServerChannels = onSyncAllServerChannels,
                 onSendNotification = onSendNotification,
+                allUsers = allUsers,
+                sentNotifications = sentNotifications,
+                paymentTransactions = paymentTransactions,
+                appUpdateConfig = appUpdateConfig,
+                isCheckingAppUpdate = isCheckingAppUpdate,
+                lastUpdateCheckMessage = lastUpdateCheckMessage,
+                onSaveAppUpdateConfig = onSaveAppUpdateConfig,
+                onTestAppUpdateUrl = onTestAppUpdateUrl,
+                onPreviewForceUpdate = onPreviewForceUpdate,
+                onDeleteUser = onDeleteUser,
                 modifier = modifier
             )
         }
@@ -572,9 +598,21 @@ fun AdminDashboardView(
     harakaPayApiKey: String = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da",
     harakaPayMerchantId: String = "",
     onUpdateHarakaPayConfig: (apiKey: String, merchantId: String) -> Unit = { _, _ -> },
+    allUsers: List<UserAccountEntity> = emptyList(),
+    sentNotifications: List<SentNotificationRecord> = emptyList(),
+    paymentTransactions: List<PaymentTransactionRecord> = emptyList(),
+    appUpdateConfig: AppUpdateConfig = AppUpdateConfig(),
+    isCheckingAppUpdate: Boolean = false,
+    lastUpdateCheckMessage: String? = null,
+    onSaveAppUpdateConfig: (AppUpdateConfig) -> Unit = {},
+    onTestAppUpdateUrl: (String) -> Unit = {},
+    onPreviewForceUpdate: (AppUpdateConfig) -> Unit = {},
+    onDeleteUser: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var adminTab by remember { mutableIntStateOf(0) } // 0 = Vitengo, 1 = Chaneli, 2 = Filamu, 3 = Taarifa, 4 = HarakaPay & Bei
+    // 0=Dashboard, 1=Watumiaji, 2=Vitengo, 3=Chaneli, 4=Filamu, 5=Taarifa, 6=Malipo
+    var adminTab by remember { mutableIntStateOf(0) }
+    var selectedUserForDetail by remember { mutableStateOf<UserAccountEntity?>(null) }
     var isAddMovieVisible by remember { mutableStateOf(false) }
     var channelSearchQuery by remember { mutableStateOf("") }
     var channelCategoryFilter by remember { mutableStateOf("Zote") }
@@ -643,307 +681,100 @@ fun AdminDashboardView(
             }
         }
 
-        // Quick Sync Banner for 82 Channels
+        // Scrollable Clean Pill Navigation Bar (7 Well-Organized Tabs)
         item {
-            Card(
+            val tabItems = listOf(
+                0 to (if (useSwahili) "Dashboard" else "Dashboard"),
+                1 to (if (useSwahili) "Watumiaji (${allUsers.size})" else "Users (${allUsers.size})"),
+                2 to (if (useSwahili) "Vitengo (${categories.size})" else "Categories"),
+                3 to (if (useSwahili) "Chaneli (${channels.size})" else "Channels (${channels.size})"),
+                4 to (if (useSwahili) "Filamu (${movies.size})" else "Movies (${movies.size})"),
+                5 to (if (useSwahili) "Taarifa" else "Notify"),
+                6 to (if (useSwahili) "Malipo" else "Plans & Pay"),
+                7 to (if (useSwahili) "Toleo" else "Updates")
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, CinemaRed.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
-                colors = CardDefaults.cardColors(containerColor = CinemaCard)
+                    .testTag("admin_pill_tabs")
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = if (useSwahili) "⚡ Sawazisha Chaneli Zote 82" else "⚡ Sync All 82 Channels",
-                                color = CinemaGold,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold
+                items(tabItems, key = { it.first }) { (index, label) ->
+                    val isSelected = adminTab == index
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(if (isSelected) CinemaRed else CinemaCard)
+                            .border(
+                                1.dp,
+                                if (isSelected) CinemaRed else CinemaBorder,
+                                RoundedCornerShape(22.dp)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(CinemaGreen.copy(alpha = 0.2f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "${channels.size}/82",
-                                    color = CinemaGreen,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (useSwahili) "Gusa hapa kupakua na kuhifadhi chaneli zote 82 kutoka server kwenye vitengo vya Home kiotomatiki."
-                            else "Tap to download and save all 82 channels from server into Home categories.",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Button(
-                        onClick = onSyncAllServerChannels,
-                        colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("admin_sync_all_channels_btn")
+                            .clickable { adminTab = index }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag("admin_tab_$index")
                     ) {
-                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (useSwahili) "Sawazisha" else "Sync All",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // 1:30 Free Trial Countdown System Control Card
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(
-                        1.dp,
-                        if (isCountdownEnabled) CinemaGold.copy(alpha = 0.7f) else CinemaBorder,
-                        RoundedCornerShape(14.dp)
-                    )
-                    .testTag("admin_countdown_toggle_card"),
-                colors = CardDefaults.cardColors(containerColor = CinemaCard)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .background(if (isCountdownEnabled) CinemaRed else CinemaDark, RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Timer,
-                                    contentDescription = "Countdown",
-                                    tint = if (isCountdownEnabled) Color.White else TextMuted,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = if (useSwahili) "Mfumo wa Countdown (Dakika 1:30)" else "1:30 Trial Countdown System",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isCountdownEnabled)
-                                        (if (useSwahili) "Hali: IMEWASHWA (Sekunde 90 Bure)" else "Status: ACTIVE (90s Free)")
-                                    else
-                                        (if (useSwahili) "Hali: IMEZIMWA (Bure Bila Kikomo)" else "Status: OFF (Free for all)"),
-                                    color = if (isCountdownEnabled) CinemaGreen else TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        Switch(
-                            checked = isCountdownEnabled,
-                            onCheckedChange = { onToggleCountdown(it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = CinemaRed,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = CinemaDark
-                            ),
-                            modifier = Modifier.testTag("countdown_toggle_switch")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = if (useSwahili)
-                            "Unapowasha, watazamaji wa chaneli wasio na kifurushi wataangalia sekunde 90 (dakika 1 na sekunde 30) tu, kisha watahitajika kulipia vifurushi. Wewe kama Msimamizi Mkuu (0655779081) huzuiliwi kamwe."
-                        else
-                            "When enabled, viewers without a subscription will stream for 90 seconds (1:30) before being prompted to pay. Admin account (0655779081) is exempt from restrictions.",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onToggleCountdown(!isCountdownEnabled) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isCountdownEnabled) CinemaDark else CinemaRed
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (isCountdownEnabled)
-                                    (if (useSwahili) "Zima Countdown (Wote Bure)" else "Disable Countdown")
-                                else
-                                    (if (useSwahili) "Washa Mfumo wa Countdown (Dakika 1:30)" else "Enable Countdown (1:30)"),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Summary Metric Cards
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AdminStatCard(
-                    title = if (useSwahili) "Vitengo (Home)" else "Categories",
-                    value = "${categories.size}",
-                    color = CinemaGold,
-                    modifier = Modifier.weight(1f)
-                )
-                AdminStatCard(
-                    title = if (useSwahili) "Chaneli za TV" else "TV Channels",
-                    value = "${channels.size}",
-                    color = CinemaRed,
-                    modifier = Modifier.weight(1f)
-                )
-                AdminStatCard(
-                    title = if (useSwahili) "Filamu" else "Movies",
-                    value = "${movies.size}",
-                    color = CinemaGreen,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Admin Tabs
-        item {
-            Spacer(modifier = Modifier.height(10.dp))
-            TabRow(
-                selectedTabIndex = adminTab,
-                containerColor = CinemaDark,
-                contentColor = CinemaRed,
-                indicator = { tabPositions ->
-                    TabRowDefaults.SecondaryIndicator(
-                        Modifier.tabIndicatorOffset(tabPositions[adminTab]),
-                        color = CinemaRed
-                    )
-                },
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(10.dp))
-            ) {
-                Tab(
-                    selected = adminTab == 0,
-                    onClick = { adminTab = 0 },
-                    text = {
-                        Text(
-                            text = if (useSwahili) "🏷️ Vitengo (${categories.size})" else "🏷️ Categories",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (adminTab == 0) CinemaRed else TextSecondary
-                        )
-                    }
-                )
-                Tab(
-                    selected = adminTab == 1,
-                    onClick = { adminTab = 1 },
-                    text = {
-                        Text(
-                            text = "${if (useSwahili) "📺 Chaneli" else "Channels"} (${channels.size})",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (adminTab == 1) CinemaRed else TextSecondary
-                        )
-                    }
-                )
-                Tab(
-                    selected = adminTab == 2,
-                    onClick = { adminTab = 2 },
-                    text = {
-                        Text(
-                            text = "${if (useSwahili) "🎬 Filamu" else "Movies"} (${movies.size})",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (adminTab == 2) CinemaRed else TextSecondary
-                        )
-                    }
-                )
-                Tab(
-                    selected = adminTab == 3,
-                    onClick = { adminTab = 3 },
-                    text = {
-                        Text(
-                            text = if (useSwahili) "🔔 Taarifa" else "🔔 Push",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (adminTab == 3) CinemaRed else TextSecondary
-                        )
-                    }
-                )
-                Tab(
-                    selected = adminTab == 4,
-                    onClick = { adminTab = 4 },
-                    text = {
-                        Text(
-                            text = if (useSwahili) "💳 Bei & HarakaPay" else "💳 Plans & Pay",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (adminTab == 4) CinemaRed else TextSecondary,
+                            text = label,
+                            color = if (isSelected) Color.White else TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                             maxLines = 1
                         )
                     }
-                )
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
         // Tab Content
         when (adminTab) {
-            // Tab 0: Categories (Vitengo)
+            // Tab 0: Overview Dashboard
             0 -> {
+                item {
+                    AdminPaymentsDashboardSummaryStrip(
+                        transactions = paymentTransactions,
+                        useSwahili = useSwahili,
+                        onOpenPaymentsTab = { adminTab = 6 }
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+                item {
+                    AdminOverviewDashboardSection(
+                        adminUser = adminUser,
+                        usersCount = allUsers.size,
+                        activeUsersCount = allUsers.count { it.isLoggedIn },
+                        categoriesCount = categories.size,
+                        channelsCount = channels.size,
+                        moviesCount = movies.size,
+                        plansCount = subscriptionPlans.size,
+                        recentUsers = allUsers,
+                        sentNotifications = sentNotifications,
+                        isCountdownEnabled = isCountdownEnabled,
+                        useSwahili = useSwahili,
+                        onToggleCountdown = onToggleCountdown,
+                        onSyncAllChannels = onSyncAllServerChannels,
+                        onNavigateTab = { adminTab = it },
+                        onUserClick = { selectedUserForDetail = it }
+                    )
+                }
+            }
+
+            // Tab 1: Users Directory (Watumiaji Wote)
+            1 -> {
+                item {
+                    AdminUsersDirectorySection(
+                        users = allUsers,
+                        useSwahili = useSwahili,
+                        onUserClick = { selectedUserForDetail = it }
+                    )
+                }
+            }
+
+            // Tab 2: Categories (Vitengo)
+            2 -> {
                 item {
                     AddCategoryForm(
                         useSwahili = useSwahili,
@@ -978,8 +809,8 @@ fun AdminDashboardView(
                 }
             }
 
-            // Tab 1: Channels (Chaneli)
-            1 -> {
+            // Tab 3: Channels (Chaneli)
+            3 -> {
                 item {
                     AddChannelForm(
                         categories = categories,
@@ -1105,8 +936,8 @@ fun AdminDashboardView(
                 }
             }
 
-            // Tab 2: Movies (Filamu)
-            2 -> {
+            // Tab 4: Movies (Filamu)
+            4 -> {
                 item {
                     Row(
                         modifier = Modifier
@@ -1156,18 +987,34 @@ fun AdminDashboardView(
                 }
             }
 
-            // Tab 3: Notifications (Taarifa)
-            3 -> {
+            // Tab 5: Notifications (Taarifa)
+            5 -> {
                 item {
                     AdminNotificationBroadcaster(
                         useSwahili = useSwahili,
                         onSend = onSendNotification
                     )
                 }
+                item {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        AdminSentNotificationsCard(
+                            notifications = sentNotifications,
+                            useSwahili = useSwahili
+                        )
+                    }
+                }
             }
 
-            // Tab 4: Subscription Pricing & HarakaPay (harakapay.net)
-            4 -> {
+            // Tab 6: Real Payments Dashboard + HarakaPay (harakapay.net) & Pricing
+            6 -> {
+                item {
+                    AdminPaymentsDashboardFullSection(
+                        transactions = paymentTransactions,
+                        useSwahili = useSwahili
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
                 item {
                     AdminHarakaPayAndPricingView(
                         plans = subscriptionPlans,
@@ -1179,11 +1026,35 @@ fun AdminDashboardView(
                     )
                 }
             }
+
+            // Tab 7: Mandatory App Update (Force Update / Download New Version)
+            7 -> {
+                item {
+                    AdminUpdateConfigSection(
+                        config = appUpdateConfig,
+                        isChecking = isCheckingAppUpdate,
+                        lastCheckMessage = lastUpdateCheckMessage,
+                        useSwahili = useSwahili,
+                        onSaveConfig = onSaveAppUpdateConfig,
+                        onTestRemoteUrl = onTestAppUpdateUrl,
+                        onPreviewForceUpdate = onPreviewForceUpdate
+                    )
+                }
+            }
         }
 
         item {
             Spacer(modifier = Modifier.height(80.dp))
         }
+    }
+
+    selectedUserForDetail?.let { user ->
+        AdminUserDetailDialog(
+            user = user,
+            useSwahili = useSwahili,
+            onDeleteUser = onDeleteUser,
+            onDismiss = { selectedUserForDetail = null }
+        )
     }
 }
 
@@ -1200,12 +1071,13 @@ fun AdminHarakaPayAndPricingView(
     var merchantIdInput by remember(harakaPayMerchantId) { mutableStateOf(harakaPayMerchantId) }
     var testPhoneInput by remember { mutableStateOf("0655779081") }
     var testResultMsg by remember { mutableStateOf<String?>(null) }
+    var testResultIsError by remember { mutableStateOf(false) }
     var isTestingUssd by remember { mutableStateOf(false) }
 
     LaunchedEffect(isTestingUssd) {
         if (isTestingUssd) {
+            testResultIsError = false
             testResultMsg = "Inatuma ombi la USSD Push kwa HarakaPay (harakapay.net)..."
-            delay(1200)
             val res = com.example.data.api.HarakaPayService.requestUssdPushPayment(
                 apiKey = apiKeyInput,
                 merchantId = merchantIdInput,
@@ -1214,7 +1086,13 @@ fun AdminHarakaPayAndPricingView(
                 planName = "Jaribio la Msimamizi",
                 provider = "M-Pesa"
             )
-            testResultMsg = "✅ USSD Push imethibitishwa na HarakaPay! Ref: ${res.reference.take(12)} | Muamala: ${res.transactionId.take(12)}"
+            if (res.success && res.orderId.isNotBlank()) {
+                testResultIsError = false
+                testResultMsg = "✅ USSD Push imetumwa! Order ID: ${res.orderId}. Thibitisha PIN kwenye simu."
+            } else {
+                testResultIsError = true
+                testResultMsg = "❌ Imeshindikana: ${res.message}"
+            }
             isTestingUssd = false
         }
     }
@@ -1254,7 +1132,7 @@ fun AdminHarakaPayAndPricingView(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Automatic Payment System (USSD Push)",
+                            text = "Automatic Payment System (USSD Push + Auto Verify)",
                             color = CinemaGold,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1273,7 +1151,7 @@ fun AdminHarakaPayAndPricingView(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Lango hili la HarakaPay linawezesha makusanyo ya kiotomatiki ya simu (M-Pesa, TigoPesa, Airtel Money, HaloPesa). Wateja wakiweka PIN, akaunti inafunguliwa mara moja bila kusubiri.",
+                    text = "Lango hili la HarakaPay linatuma USSD Push (/api/v1/collect) na kuthibitisha hali ya malipo kiotomatiki kila sekunde 4 (/api/v1/status/{orderId}). Kifurushi hufunguliwa PEKEE baada ya HarakaPay kuthibitisha malipo yamekamilika.",
                     color = TextMuted,
                     fontSize = 11.sp,
                     lineHeight = 15.sp
@@ -1321,17 +1199,38 @@ fun AdminHarakaPayAndPricingView(
                         modifier = Modifier.weight(1f)
                     )
                     Button(
-                        onClick = { isTestingUssd = true },
+                        onClick = {
+                            if (com.example.data.api.HarakaPayService.isValidTanzanianPhone(testPhoneInput)) {
+                                isTestingUssd = true
+                            } else {
+                                testResultIsError = true
+                                testResultMsg = "❌ Weka namba sahihi (07XXXXXXXX au 06XXXXXXXX)."
+                            }
+                        },
+                        enabled = !isTestingUssd,
                         colors = ButtonDefaults.buttonColors(containerColor = CinemaDark),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Pima Push", color = CinemaGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isTestingUssd) "Inatuma..." else "Pima Push",
+                            color = CinemaGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
                 if (testResultMsg != null) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(text = testResultMsg!!, color = CinemaGold, fontSize = 11.sp)
+                    Text(
+                        text = testResultMsg!!,
+                        color = when {
+                            isTestingUssd -> CinemaGold
+                            testResultIsError -> CinemaRed
+                            else -> CinemaGreen
+                        },
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -1544,7 +1443,7 @@ fun AdminNotificationBroadcaster(
                         .background(CinemaDark)
                         .clickable {
                             title = "🔴 Matangazo ya Moja kwa Moja Yameanza!"
-                            message = "Sinema Zetu Live Premiere inarushwa sasa hivi. Jiunge na watazamaji wengine!"
+                            message = "Chaneli za Live TV zinapatikana sasa hivi. Jiunge na watazamaji wengine!"
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
@@ -1584,6 +1483,18 @@ fun AdminNotificationBroadcaster(
                     fontWeight = FontWeight.Bold
                 )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = if (useSwahili)
+                    "ℹ️ Taarifa hii inatumwa Cloud kwa watumiaji wote waliounganishwa na Google. Kwa push notification hata app ikiwa IMEFUNGWA, tuma kupitia Firebase Console → Messaging → Topic: all_users."
+                else
+                    "ℹ️ Syncs in real time to all cloud-connected users. For background push when closed, send from Firebase Console → Messaging → Topic: all_users.",
+                color = CinemaGold,
+                fontSize = 10.sp,
+                lineHeight = 14.sp
+            )
         }
     }
 }
@@ -1925,7 +1836,7 @@ fun AddChannelForm(
     var serverChannelFilter by remember { mutableStateOf("") }
     var isManualFormOpen by remember { mutableStateOf(false) }
 
-    // Fetch live channels from unlimited-server.vercel.app
+    // Fetch live channels from unlimitedtv.online
     LaunchedEffect(Unit) {
         isFetchingServerChannels = true
         val result = UnlimitedChannelService.fetchChannels()
@@ -1982,8 +1893,8 @@ fun AddChannelForm(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (useSwahili)
-                        "Weka tu ID ya chaneli kutoka server (mfano: azam-sport-1, wasafi-tv, sinema-zetu, b4u-movies, premier-league, cartoon) na chagua kitengo cha Home. Chaneli itaanza kucheza moja kwa moja!"
-                    else "Enter server channel ID (e.g. azam-sport-1, wasafi-tv, sinema-zetu, b4u-movies) and pick Home category.",
+                        "Weka tu ID ya chaneli kutoka unlimitedtv.online (mfano: azamsport1, wasafitv, sinemazetu, b4umovies) na chagua kitengo cha Home. Chaneli itaanza kucheza moja kwa moja!"
+                    else "Enter unlimitedtv.online channel ID (e.g. azamsport1, wasafitv, sinemazetu, b4umovies) and pick Home category.",
                     color = TextMuted,
                     fontSize = 11.sp
                 )
@@ -1992,7 +1903,7 @@ fun AddChannelForm(
                 AdminTextField(
                     value = channelIdInput,
                     onValueChange = { channelIdInput = it.lowercase().trim() },
-                    label = if (useSwahili) "Channel ID (mfano: azam-sport-1, b4u-movies, sinema-zetu)" else "Channel ID (e.g. azam-sport-1, b4u-movies)",
+                    label = if (useSwahili) "Channel ID (mfano: azamsport1, b4umovies, sinemazetu)" else "Channel ID (e.g. azamsport1, b4umovies)",
                     modifier = Modifier.testTag("admin_channel_server_id_input")
                 )
 

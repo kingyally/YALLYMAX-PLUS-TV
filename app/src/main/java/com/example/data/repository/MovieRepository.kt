@@ -104,7 +104,7 @@ class MovieRepository(private val movieDao: MovieDao) {
                 streamType = entity.streamType
             )
         }
-        (customChannels + getInitialChannels()).distinctBy { it.id }
+        customChannels
     }
 
     suspend fun addAdminMovie(movie: Movie) {
@@ -153,6 +153,17 @@ class MovieRepository(private val movieDao: MovieDao) {
         movieDao.deleteAdminChannel(id)
     }
 
+    suspend fun clearAllAdminChannels() {
+        movieDao.clearAllAdminChannels()
+    }
+
+    suspend fun replaceAllAdminChannels(channels: List<Channel>) {
+        movieDao.clearAllAdminChannels()
+        channels.forEach { channel ->
+            addAdminChannel(channel)
+        }
+    }
+
     val defaultCategories = listOf(
         "Bongo Movies",
         "Habari & Taarifa",
@@ -197,6 +208,11 @@ class MovieRepository(private val movieDao: MovieDao) {
     }
 
     val activeUser: Flow<com.example.data.local.UserAccountEntity?> = movieDao.getActiveUser()
+    val allUsers: Flow<List<com.example.data.local.UserAccountEntity>> = movieDao.getAllUsers()
+
+    suspend fun deleteUser(phone: String) {
+        movieDao.deleteUserByPhone(phone)
+    }
 
     suspend fun registerUser(user: com.example.data.local.UserAccountEntity): com.example.data.local.UserAccountEntity {
         val isAdmin = AdminConstants.isAdminPhone(user.phoneNumber)
@@ -218,6 +234,14 @@ class MovieRepository(private val movieDao: MovieDao) {
             return true
         }
         return false
+    }
+
+    suspend fun saveCloudUserLocally(user: com.example.data.local.UserAccountEntity): com.example.data.local.UserAccountEntity {
+        val isAdmin = AdminConstants.isAdminUser(user.phoneNumber, user.email)
+        val finalUser = user.copy(isLoggedIn = true, isAdmin = isAdmin)
+        movieDao.logoutAllUsers()
+        movieDao.insertUser(finalUser)
+        return finalUser
     }
 
     suspend fun logoutUser() {
@@ -302,136 +326,11 @@ class MovieRepository(private val movieDao: MovieDao) {
         )
     )
 
-    fun getInitialChannels(): List<Channel> = listOf(
-        Channel(
-            id = "sinema-zetu",
-            name = "Sinema Zetu",
-            category = "Bongo Movies",
-            currentShow = "Safari ya Siri - Sehemu ya 2",
-            nextShow = "Binti - Filamu Kamili",
-            resolution = "Full HD 1080p",
-            logoUrl = "https://images.unsplash.com/photo-1594909122845-11baa439b7bf?w=400&q=80",
-            viewersCount = 18450,
-            description = "Chaneli namba moja nchini ya filamu na tamthilia za Kiswahili masaa 24.",
-            serverId = "sinema-zetu",
-            streamType = "dash"
-        ),
-        Channel(
-            id = "b4u-movies",
-            name = "B4U Movies",
-            category = "Hollywood Action",
-            currentShow = "Gladiator II & Action Blockbusters",
-            nextShow = "Night Action Cinema",
-            resolution = "HD 1080p",
-            logoUrl = "https://dtil.tmsimg.com/assets/s140063_ld_h9_aa.png?lock=720x540",
-            viewersCount = 22400,
-            description = "Filamu za kusisimua za mapigano na matukio masaa 24.",
-            serverId = "b4u-movies",
-            streamType = "hls"
-        ),
-        Channel(
-            id = "azam-sport-1",
-            name = "Azam Sport 1",
-            category = "Michezo (Sports)",
-            currentShow = "Ligi Kuu NBC Tanzania Bara",
-            nextShow = "Uchambuzi wa Mechi na Magoli",
-            resolution = "Full HD 1080p",
-            logoUrl = "https://i.imgur.com/cPHNLqH.png",
-            viewersCount = 34500,
-            description = "Mechi zote za ligi kuu, soka la kimataifa na matangazo mubashara.",
-            serverId = "azam-sport-1",
-            streamType = "dash"
-        ),
-        Channel(
-            id = "azam-two",
-            name = "AZAM TWO",
-            category = "Burudani & Tamthilia",
-            currentShow = "Vuta N'Kuvute (Zanzibar Story)",
-            nextShow = "Tamthilia ya Usiku: Kivuli cha Mapenzi",
-            resolution = "Full HD 1080p",
-            logoUrl = "https://images.unsplash.com/photo-1574375927938-d5a98e8ffe85?w=400&q=80",
-            viewersCount = 14200,
-            description = "Burudani kali ya filamu, michezo, na tamthilia pendwa za Afrika Mashariki.",
-            serverId = "azam-two",
-            streamType = "dash"
-        ),
-        Channel(
-            id = "wasafi-tv",
-            name = "Wasafi TV",
-            category = "Burudani & Tamthilia",
-            currentShow = "Nyara: The Kidnapping Thriller",
-            nextShow = "Mziki na Filamu Special",
-            resolution = "Full HD 1080p",
-            logoUrl = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=400&q=80",
-            viewersCount = 11300,
-            description = "Muziki, sanaa na filamu za kisasa za vijana wa Kitanzania.",
-            serverId = "wasafi-tv",
-            streamType = "dash"
-        ),
-        Channel(
-            id = "premier-league",
-            name = "PREMIER LEAGUE",
-            category = "Michezo (Sports)",
-            currentShow = "Premier League Live Matchday",
-            nextShow = "Match of the Day Highlights",
-            resolution = "4K Ultra HD",
-            logoUrl = "https://images.unsplash.com/photo-1508098682722-e99c43a406b2?w=400&q=80",
-            viewersCount = 42800,
-            description = "Soka la EPL moja kwa moja na uchambuzi wa kiwango cha dunia.",
-            serverId = "premier-league",
-            streamType = "hls"
-        ),
-        Channel(
-            id = "cartoon",
-            name = "CARTOON TV",
-            category = "Uhuishaji & Watoto",
-            currentShow = "Mfalme Simba na Hadithi za Pride Lands",
-            nextShow = "Spider-Man Hero Series",
-            resolution = "HD 1080p",
-            logoUrl = "https://images.unsplash.com/photo-1546182990-dffeafbe841d?w=400&q=80",
-            viewersCount = 8900,
-            description = "Katuni na filamu safi za kuelimisha na kuburudisha watoto na familia.",
-            serverId = "cartoon",
-            streamType = "hls"
-        )
-    )
+    // Legacy hardcoded channels removed — all live channels are synced exclusively from unlimitedtv.online
+    fun getInitialChannels(): List<Channel> = emptyList()
 
-    fun getLiveStreams(): List<LiveStream> = listOf(
-        LiveStream(
-            id = "live1",
-            title = "🔴 UZINDUZI WA MOJA KWA MOJA: Safari ya Siri (Red Carpet Premiere)",
-            channelName = "Sinema Zetu Live",
-            category = "Uzinduzi & Mahojiano",
-            viewersCount = 15840,
-            streamDuration = "01:42:15",
-            thumbnailUrl = "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=800&q=80",
-            description = "Tazama sherehe ya uzinduzi wa filamu ya 'Safari ya Siri' moja kwa moja kutoka Dar es Salaam, mahojiano na waigizaji, na onyesho la kwanza la dakika 15!",
-            isPremier = true,
-            relatedMovieId = "m1"
-        ),
-        LiveStream(
-            id = "live2",
-            title = "🔴 USIKU WA FILAMU ZA BONGO: Vuta N'Kuvute & Mazungumzo na Waongozaji",
-            channelName = "Azam Two Live",
-            category = "Bongo Cinema Live",
-            viewersCount = 9420,
-            streamDuration = "00:54:10",
-            thumbnailUrl = "https://images.unsplash.com/photo-1518173946687-a4c8a383392e?w=800&q=80",
-            description = "Onyesho la moja kwa moja la filamu ya kihistoria ya Zanzibar ikifuatiwa na majadiliano ya watazamaji.",
-            relatedMovieId = "m3"
-        ),
-        LiveStream(
-            id = "live3",
-            title = "🔴 HOLLYWOOD CINEMA MARATHON: Gladiator II & Action Legends",
-            channelName = "Cinema Action Max",
-            category = "Hollywood Live",
-            viewersCount = 24100,
-            streamDuration = "02:18:40",
-            thumbnailUrl = "https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=800&q=80",
-            description = "Matangazo ya moja kwa moja ya filamu maarufu za mapigano bila kukatiza.",
-            relatedMovieId = "m5"
-        )
-    )
+    // Legacy hardcoded live streams removed — live streaming is powered exclusively by unlimitedtv.online
+    fun getLiveStreams(): List<LiveStream> = emptyList()
 
     fun getInitialMovies(): List<Movie> = listOf(
         Movie(

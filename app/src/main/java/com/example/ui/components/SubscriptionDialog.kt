@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,11 +27,12 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,20 +41,21 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +75,25 @@ import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val MAX_POLL_ATTEMPTS = 35
+private const val FAST_POLL_INTERVAL_MS = 2000L
+private const val NORMAL_POLL_INTERVAL_MS = 3000L
+private const val TOTAL_POLL_SECONDS = 95
+
+private enum class PaymentFlowState {
+    IDLE,
+    INITIATING,
+    WAITING_PIN,
+    CHECKING_NOW,
+    CONFIRMED,
+    TIMEOUT,
+    FAILED
+}
 
 data class TvSubscriptionPlan(
     val id: String,
@@ -88,73 +109,252 @@ data class TvSubscriptionPlan(
 fun SubscriptionDialog(
     userPhone: String,
     plans: List<TvSubscriptionPlan>,
-    harakaPayApiKey: String = "hpk_abb3eb44fe33eb7fe2876a2c2348934f301edbea3c8072da",
-    harakaPayMerchantId: String = "M-KINGALLY-01",
+    harakaPayApiKey: String = "",
+    harakaPayMerchantId: String = "",
     useSwahili: Boolean = true,
     onSubscribe: (planName: String, days: Int, priceTzs: String) -> Unit,
+    onPaymentEvent: (orderId: String, phone: String, planName: String, provider: String, amountTzs: Int, status: String) -> Unit = { _, _, _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
-    var selectedPlanIndex by remember { mutableIntStateOf(2.coerceAtMost((plans.size - 1).coerceAtLeast(0))) }
-    var paymentPhone by remember { mutableStateOf(userPhone.ifEmpty { "0655779081" }) }
-    val paymentProviders = listOf("M-Pesa (Vodacom)", "TigoPesa (Tigo)", "Airtel Money", "HaloPesa")
+    val scope = rememberCoroutineScope()
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+
+    var selectedPlanIndex by remember {
+        mutableIntStateOf(2.coerceAtMost((plans.size - 1).coerceAtLeast(0)))
+    }
+    var paymentPhone by remember { mutableStateOf(userPhone.trim()) }
+    val paymentProviders = listOf("M-Pesa (Vodacom)", "Mixx by Yas / Tigo", "Airtel Money", "HaloPesa")
     var selectedProviderIndex by remember { mutableIntStateOf(0) }
 
-    var isProcessingPayment by remember { mutableStateOf(false) }
+    var flowState by remember { mutableStateOf(PaymentFlowState.IDLE) }
     var paymentStepMessage by remember { mutableStateOf("") }
+    var pendingOrderId by remember { mutableStateOf("") }
+    var secondsRemaining by remember { mutableIntStateOf(TOTAL_POLL_SECONDS) }
+    var lockedPlan by remember { mutableStateOf<TvSubscriptionPlan?>(null) }
+    var lockedAmount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(isProcessingPayment) {
-        if (isProcessingPayment) {
-            val selectedPlan = plans.getOrNull(selectedPlanIndex) ?: plans.firstOrNull() ?: return@LaunchedEffect
-            val cleanPrice = selectedPlan.priceTzs.filter { it.isDigit() }.toIntOrNull() ?: 1000
-            val providerName = paymentProviders[selectedProviderIndex]
+    val inputsLocked = flowState == PaymentFlowState.INITIATING ||
+        flowState == PaymentFlowState.WAITING_PIN ||
+        flowState == PaymentFlowState.CHECKING_NOW ||
+        flowState == PaymentFlowState.CONFIRMED
 
-            paymentStepMessage = if (useSwahili)
-                "⚡ Inawasiliana na seva ya HarakaPay (harakapay.net)..."
-            else
-                "⚡ Connecting to HarakaPay server (harakapay.net)..."
-            delay(1200)
+    // Pre-warm DNS & TLS immediately when the dialog opens so USSD Push fires faster on tap.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        HarakaPayService.warmUpConnection()
+    }
 
-            paymentStepMessage = if (useSwahili)
-                "📱 Ombi la USSD Push limetumwa kwenye simu yako ($paymentPhone). Tafadhali weka PIN ya $providerName..."
-            else
-                "📱 USSD Push prompt sent to your phone ($paymentPhone). Please enter your $providerName PIN..."
+    DisposableEffect(Unit) {
+        onDispose {
+            activeJob?.cancel()
+            activeJob = null
+        }
+    }
 
-            val response = HarakaPayService.requestUssdPushPayment(
-                apiKey = harakaPayApiKey,
-                merchantId = harakaPayMerchantId,
-                phoneNumber = paymentPhone,
-                amountTzs = cleanPrice,
-                planName = selectedPlan.name,
-                provider = providerName
-            )
-
-            delay(2000)
-
-            if (response.success) {
-                paymentStepMessage = if (useSwahili)
-                    "✅ Malipo ya TZS ${selectedPlan.priceTzs} yamethibitishwa na HarakaPay! Muamala: ${response.transactionId.take(14)}. Inawezesha..."
-                else
-                    "✅ Payment of TZS ${selectedPlan.priceTzs} confirmed by HarakaPay! Ref: ${response.transactionId.take(14)}. Activating..."
-                delay(1200)
-                isProcessingPayment = false
-                onSubscribe(selectedPlan.name, selectedPlan.days, selectedPlan.priceTzs)
+    suspend fun confirmIfPaid(plan: TvSubscriptionPlan, expectedAmount: Int, orderId: String): Boolean {
+        val statusRes = HarakaPayService.checkPaymentStatus(harakaPayApiKey, orderId)
+        val sanitizedPhone = HarakaPayService.sanitizeTanzanianPhone(paymentPhone)
+        val providerName = paymentProviders[selectedProviderIndex]
+        if (statusRes.isPaid) {
+            if (statusRes.matchesExpectedAmount(expectedAmount)) {
+                val paidAmount = if (statusRes.amount > 0) statusRes.amount else expectedAmount
+                onPaymentEvent(orderId, sanitizedPhone, plan.name, providerName, paidAmount, "completed")
+                flowState = PaymentFlowState.CONFIRMED
+                paymentStepMessage = if (useSwahili) {
+                    "Malipo ya TZS ${plan.priceTzs} yamethibitishwa! Ref: $orderId. Inafungua kifurushi..."
+                } else {
+                    "Payment of TZS ${plan.priceTzs} confirmed! Ref: $orderId. Unlocking plan..."
+                }
+                delay(350)
+                onSubscribe(plan.name, plan.days, plan.priceTzs)
+                return true
             } else {
-                paymentStepMessage = "❌ HarakaPay: ${response.message}"
-                delay(2200)
-                isProcessingPayment = false
+                onPaymentEvent(orderId, sanitizedPhone, plan.name, providerName, statusRes.amount, "failed")
+                flowState = PaymentFlowState.FAILED
+                paymentStepMessage = if (useSwahili) {
+                    "Kiasi kilicholipwa (TZS ${statusRes.amount}) hakilingani na bei ya kifurushi (TZS $expectedAmount). Ref: $orderId"
+                } else {
+                    "Paid amount (TZS ${statusRes.amount}) does not match plan price (TZS $expectedAmount). Ref: $orderId"
+                }
+                return true
+            }
+        }
+
+        if (statusRes.isTerminalFailure) {
+            onPaymentEvent(orderId, sanitizedPhone, plan.name, providerName, expectedAmount, "failed")
+            flowState = PaymentFlowState.FAILED
+            val reason = statusRes.error ?: statusRes.normalizedStatus.replaceFirstChar { it.uppercase() }
+            paymentStepMessage = if (useSwahili) {
+                "Malipo hayakukamilika ($reason). Tafadhali jaribu tena."
+            } else {
+                "Payment did not complete ($reason). Please try again."
+            }
+            return true
+        }
+        return false
+    }
+
+    fun startPollingLoop(plan: TvSubscriptionPlan, expectedAmount: Int, orderId: String, providerName: String) {
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                flowState = PaymentFlowState.WAITING_PIN
+                val sanitized = HarakaPayService.sanitizeTanzanianPhone(paymentPhone)
+                paymentStepMessage = if (useSwahili) {
+                    "Ombi la USSD Push limetumwa kwenda $sanitized. Weka PIN ya $providerName kukamilisha. Tutaangalia malipo kiotomatiki."
+                } else {
+                    "USSD Push sent to $sanitized. Enter your $providerName PIN to finish. We verify automatically."
+                }
+
+                var elapsedMs = 0L
+                for (attempt in 1..MAX_POLL_ATTEMPTS) {
+                    val waitMs = if (attempt <= 10) FAST_POLL_INTERVAL_MS else NORMAL_POLL_INTERVAL_MS
+                    secondsRemaining = (TOTAL_POLL_SECONDS - (elapsedMs / 1000L).toInt()).coerceAtLeast(1)
+                    delay(waitMs)
+                    elapsedMs += waitMs
+                    val resolved = confirmIfPaid(plan, expectedAmount, orderId)
+                    if (resolved) return@launch
+                }
+
+                secondsRemaining = 0
+                onPaymentEvent(orderId, sanitized, plan.name, providerName, expectedAmount, "timeout")
+                flowState = PaymentFlowState.TIMEOUT
+                paymentStepMessage = if (useSwahili) {
+                    "Muda wa kusubiri umeisha kabla ya uthibitisho. Kama tayari umeweka PIN, bonyeza 'Angalia Tena' hapa chini."
+                } else {
+                    "Auto-check timed out before confirmation. If you already entered your PIN, tap 'Check Status' below."
+                }
+            } catch (_: CancellationException) {
+                // Handled by user cancel or dialog close.
             }
         }
     }
 
+    fun startAutomaticPayment() {
+        val selectedPlan = plans.getOrNull(selectedPlanIndex) ?: plans.firstOrNull() ?: return
+        val cleanPrice = selectedPlan.priceTzs.filter { it.isDigit() }.toIntOrNull() ?: 1000
+        val providerName = paymentProviders[selectedProviderIndex]
+
+        if (harakaPayApiKey.isBlank()) {
+            flowState = PaymentFlowState.FAILED
+            paymentStepMessage = if (useSwahili) {
+                "Mfumo wa malipo haujasanidiwa bado. Tafadhali wasiliana na huduma kwa wateja."
+            } else {
+                "Payment system is not configured yet. Please contact support."
+            }
+            return
+        }
+
+        if (!HarakaPayService.isValidTanzanianPhone(paymentPhone)) {
+            flowState = PaymentFlowState.FAILED
+            paymentStepMessage = if (useSwahili) {
+                "Weka namba sahihi ya simu ya Tanzania (07XXXXXXXX au 06XXXXXXXX)."
+            } else {
+                "Enter a valid Tanzanian mobile money number (07XXXXXXXX or 06XXXXXXXX)."
+            }
+            return
+        }
+
+        activeJob?.cancel()
+        lockedPlan = selectedPlan
+        lockedAmount = cleanPrice
+        pendingOrderId = ""
+
+        activeJob = scope.launch {
+            try {
+                flowState = PaymentFlowState.INITIATING
+                paymentStepMessage = if (useSwahili) {
+                    "Inatuma ombi la USSD Push kwenye simu yako..."
+                } else {
+                    "Sending USSD Push request to your phone..."
+                }
+
+                val response = HarakaPayService.requestUssdPushPayment(
+                    apiKey = harakaPayApiKey,
+                    merchantId = harakaPayMerchantId,
+                    phoneNumber = paymentPhone,
+                    amountTzs = cleanPrice,
+                    planName = selectedPlan.name,
+                    provider = providerName
+                )
+
+                if (response.success && response.orderId.isNotBlank()) {
+                    pendingOrderId = response.orderId
+                    val sanitized = HarakaPayService.sanitizeTanzanianPhone(paymentPhone)
+                    onPaymentEvent(response.orderId, sanitized, selectedPlan.name, providerName, cleanPrice, "pending")
+                    startPollingLoop(selectedPlan, cleanPrice, response.orderId, providerName)
+                } else {
+                    val sanitized = HarakaPayService.sanitizeTanzanianPhone(paymentPhone)
+                    val failedRef = response.orderId.ifBlank { "hp_fail_${System.currentTimeMillis()}" }
+                    onPaymentEvent(failedRef, sanitized, selectedPlan.name, providerName, cleanPrice, "failed")
+                    flowState = PaymentFlowState.FAILED
+                    paymentStepMessage = response.message
+                }
+            } catch (_: CancellationException) {
+                // Cancelled.
+            }
+        }
+    }
+
+    fun checkStatusNow() {
+        val plan = lockedPlan ?: plans.getOrNull(selectedPlanIndex) ?: return
+        val orderId = pendingOrderId
+        if (orderId.isBlank()) return
+        val providerName = paymentProviders[selectedProviderIndex]
+        val wasWaiting = flowState == PaymentFlowState.WAITING_PIN
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                flowState = PaymentFlowState.CHECKING_NOW
+                paymentStepMessage = if (useSwahili) {
+                    "Inathibitisha hali ya muamala ($orderId)..."
+                } else {
+                    "Verifying transaction status ($orderId)..."
+                }
+                val resolved = confirmIfPaid(plan, lockedAmount, orderId)
+                if (!resolved) {
+                    if (wasWaiting) {
+                        startPollingLoop(plan, lockedAmount, orderId, providerName)
+                    } else {
+                        flowState = PaymentFlowState.TIMEOUT
+                        paymentStepMessage = if (useSwahili) {
+                            "Muamala bado unashughulikiwa au haujalipwa bado. Jaribu kuangalia tena baada ya sekunde chache."
+                        } else {
+                            "Transaction is still processing or unpaid. Please check again in a few seconds."
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                // Cancelled.
+            }
+        }
+    }
+
+    fun cancelPaymentFlow() {
+        activeJob?.cancel()
+        activeJob = null
+        flowState = PaymentFlowState.IDLE
+        paymentStepMessage = ""
+        pendingOrderId = ""
+        lockedPlan = null
+    }
+
     Dialog(
-        onDismissRequest = { if (!isProcessingPayment) onDismiss() },
+        onDismissRequest = {
+            if (flowState != PaymentFlowState.INITIATING && flowState != PaymentFlowState.CONFIRMED) {
+                activeJob?.cancel()
+                onDismiss()
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CinemaBlack.copy(alpha = 0.95f))
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Card(
@@ -168,7 +368,7 @@ fun SubscriptionDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
                     // Header Bar with HarakaPay badge
                     item {
@@ -179,7 +379,8 @@ fun SubscriptionDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -196,11 +397,11 @@ fun SubscriptionDialog(
                                 }
                                 Column {
                                     Text(
-                                        text = "YALLYMAX PLUS TV",
+                                        text = "YALLYMOVIES PLUS",
                                         color = Color.White,
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.sp
+                                        letterSpacing = 0.8.sp
                                     )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -208,7 +409,7 @@ fun SubscriptionDialog(
                                     ) {
                                         Icon(Icons.Default.Bolt, null, tint = CinemaGold, modifier = Modifier.size(12.dp))
                                         Text(
-                                            text = "Automatic Payment via harakapay.net",
+                                            text = if (useSwahili) "Malipo Salama ya Kiotomatiki" else "Secure Automatic Payment",
                                             color = CinemaGold,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
@@ -218,13 +419,21 @@ fun SubscriptionDialog(
                             }
 
                             IconButton(
-                                onClick = onDismiss,
-                                enabled = !isProcessingPayment,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background(CinemaDark, CircleShape)
+                                onClick = {
+                                    activeJob?.cancel()
+                                    onDismiss()
+                                },
+                                enabled = flowState != PaymentFlowState.INITIATING && flowState != PaymentFlowState.CONFIRMED,
+                                modifier = Modifier.testTag("close_subscription_dialog_btn")
                             ) {
-                                Icon(Icons.Default.Close, "Funga", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(CinemaDark, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Close, "Funga", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -265,8 +474,8 @@ fun SubscriptionDialog(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (useSwahili) "Tazama chaneli zote 82+ bila kikomo kwa kulipia kifurushi kupitia HarakaPay (USSD Push ya papo hapo):"
-                                        else "Stream all 82+ channels unlimited with HarakaPay instant USSD Push checkout:",
+                                        text = if (useSwahili) "Lipia kifurushi kwa USSD Push. Akaunti inafunguliwa kiotomatiki mara tu malipo yako yakithibitishwa."
+                                        else "Pay via instant USSD Push. Access unlocks automatically once your payment is confirmed.",
                                         color = TextSecondary,
                                         fontSize = 11.sp,
                                         lineHeight = 15.sp
@@ -285,7 +494,7 @@ fun SubscriptionDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (useSwahili) "1. Chagua Kifurushi (Bei za Admin)" else "1. Select Pass (Admin Pricing)",
+                                text = if (useSwahili) "1. Chagua Kifurushi" else "1. Select Pass",
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -309,7 +518,7 @@ fun SubscriptionDialog(
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { selectedPlanIndex = index }
+                                .clickable(enabled = !inputsLocked) { selectedPlanIndex = index }
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
                                     color = if (isSelected) CinemaRed else CinemaBorder,
@@ -380,7 +589,7 @@ fun SubscriptionDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.Bottom
                                 ) {
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         plan.benefits.forEach { benefit ->
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -410,7 +619,7 @@ fun SubscriptionDialog(
                                             fontWeight = FontWeight.Black
                                         )
                                         Text(
-                                            text = "harakapay.net push",
+                                            text = if (useSwahili) "SALAMA" else "SECURE",
                                             color = TextMuted,
                                             fontSize = 9.sp
                                         )
@@ -443,8 +652,8 @@ fun SubscriptionDialog(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSelected) CinemaRed else CinemaDark)
                                         .border(1.dp, if (isSelected) CinemaGold else CinemaBorder, RoundedCornerShape(10.dp))
-                                        .clickable { selectedProviderIndex = index }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .clickable(enabled = !inputsLocked) { selectedProviderIndex = index }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     Text(
                                         text = provider,
@@ -461,7 +670,7 @@ fun SubscriptionDialog(
                     item {
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = if (useSwahili) "3. Namba ya Simu itakayopokea USSD Push" else "3. Mobile Money Phone Number",
+                            text = if (useSwahili) "3. Namba ya Simu ya USSD Push" else "3. Mobile Money Phone Number",
                             color = TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
@@ -470,7 +679,8 @@ fun SubscriptionDialog(
 
                         OutlinedTextField(
                             value = paymentPhone,
-                            onValueChange = { paymentPhone = it },
+                            onValueChange = { if (!inputsLocked) paymentPhone = it },
+                            enabled = !inputsLocked,
                             placeholder = { Text("07XXXXXXXX au 06XXXXXXXX") },
                             leadingIcon = {
                                 Icon(Icons.Default.Phone, null, tint = CinemaRed)
@@ -483,70 +693,303 @@ fun SubscriptionDialog(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = CinemaDark,
                                 unfocusedContainerColor = CinemaDark,
+                                disabledContainerColor = CinemaDark.copy(alpha = 0.6f),
                                 focusedBorderColor = CinemaRed,
                                 unfocusedBorderColor = CinemaBorder,
+                                disabledBorderColor = CinemaBorder,
                                 focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                unfocusedTextColor = Color.White,
+                                disabledTextColor = TextSecondary
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
                     }
 
-                    // Payment processing indicator or Action Button
+                    // Payment Status & Action Buttons
                     item {
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                        if (isProcessingPayment) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = CinemaDark),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Row(
+                        when (flowState) {
+                            PaymentFlowState.INITIATING,
+                            PaymentFlowState.WAITING_PIN,
+                            PaymentFlowState.CHECKING_NOW -> {
+                                Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        .border(1.dp, CinemaGold.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                                    colors = CardDefaults.cardColors(containerColor = CinemaDark),
+                                    shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    CircularProgressIndicator(
-                                        color = CinemaRed,
-                                        strokeWidth = 3.dp,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = CinemaGold,
+                                                strokeWidth = 3.dp,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = when (flowState) {
+                                                        PaymentFlowState.INITIATING -> if (useSwahili) "Inatuma USSD Push..." else "Sending USSD Push..."
+                                                        PaymentFlowState.CHECKING_NOW -> if (useSwahili) "Inathibitisha..." else "Verifying..."
+                                                        else -> if (useSwahili) "Inasubiri PIN (${secondsRemaining}s)" else "Waiting for PIN (${secondsRemaining}s)"
+                                                    },
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = paymentStepMessage,
+                                                    color = CinemaGold,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
+
+                                        if (pendingOrderId.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(CinemaCard)
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Order ID: $pendingOrderId",
+                                                    color = TextSecondary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+
+                                        if (flowState == PaymentFlowState.WAITING_PIN) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = { checkStatusNow() },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaGreen),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("check_payment_status_btn")
+                                                ) {
+                                                    Icon(Icons.Default.Refresh, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = if (useSwahili) "Angalia Sasa" else "Check Now",
+                                                        color = Color.Black,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+
+                                                OutlinedButton(
+                                                    onClick = { cancelPaymentFlow() },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("cancel_payment_btn")
+                                                ) {
+                                                    Text(
+                                                        text = if (useSwahili) "Ghairi" else "Cancel",
+                                                        color = TextSecondary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            PaymentFlowState.CONFIRMED -> {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, CinemaGreen, RoundedCornerShape(14.dp)),
+                                    colors = CardDefaults.cardColors(containerColor = CinemaGreen.copy(alpha = 0.15f)),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Confirmed",
+                                            tint = CinemaGreen,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                        Text(
+                                            text = paymentStepMessage,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 17.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            PaymentFlowState.TIMEOUT -> {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, CinemaGold, RoundedCornerShape(14.dp)),
+                                    colors = CardDefaults.cardColors(containerColor = CinemaDark),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = paymentStepMessage,
+                                            color = CinemaGold,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                        if (pendingOrderId.isNotBlank()) {
+                                            Text(
+                                                text = "Order ID: $pendingOrderId",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { checkStatusNow() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = CinemaGreen),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("check_payment_status_btn")
+                                            ) {
+                                                Text(
+                                                    text = if (useSwahili) "Angalia Tena" else "Check Status",
+                                                    color = Color.Black,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { cancelPaymentFlow() },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("retry_payment_btn")
+                                            ) {
+                                                Text(
+                                                    text = if (useSwahili) "Anza Upya" else "Start Over",
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            PaymentFlowState.FAILED -> {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, CinemaRed, RoundedCornerShape(14.dp)),
+                                    colors = CardDefaults.cardColors(containerColor = CinemaRed.copy(alpha = 0.14f)),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ErrorOutline,
+                                            contentDescription = "Error",
+                                            tint = CinemaRed,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = paymentStepMessage,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val selectedPlan = plans.getOrNull(selectedPlanIndex) ?: plans.firstOrNull()
+                                val priceStr = selectedPlan?.priceTzs ?: "1,000"
+                                Button(
+                                    onClick = { startAutomaticPayment() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("retry_payment_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = paymentStepMessage,
-                                        color = CinemaGold,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
+                                        text = if (useSwahili) "Jaribu Tena (TZS $priceStr)" else "Retry Payment (TZS $priceStr)",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                             }
-                        } else {
-                            val selectedPlan = plans.getOrNull(selectedPlanIndex) ?: plans.firstOrNull()
-                            val priceStr = selectedPlan?.priceTzs ?: "1,000"
 
-                            Button(
-                                onClick = {
-                                    if (paymentPhone.trim().isNotEmpty()) {
-                                        isProcessingPayment = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("submit_subscription_payment_btn"),
-                                colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Payment, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (useSwahili) "Lipa TZS $priceStr Kupitia HarakaPay" else "Pay TZS $priceStr with HarakaPay",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                            PaymentFlowState.IDLE -> {
+                                val selectedPlan = plans.getOrNull(selectedPlanIndex) ?: plans.firstOrNull()
+                                val priceStr = selectedPlan?.priceTzs ?: "1,000"
+
+                                Button(
+                                    onClick = { startAutomaticPayment() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("submit_subscription_payment_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Payment, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (useSwahili) "Lipa TZS $priceStr Sasa" else "Pay TZS $priceStr Now",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
 
@@ -560,7 +1003,7 @@ fun SubscriptionDialog(
                             Icon(Icons.Default.Security, null, tint = CinemaGreen, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Automated Payment Gateway: harakapay.net | Salama & Haraka",
+                                text = if (useSwahili) "Malipo Salama • Uthibitisho wa Kiotomatiki" else "Secure Payment • Automatic Verification",
                                 color = TextMuted,
                                 fontSize = 10.sp
                             )

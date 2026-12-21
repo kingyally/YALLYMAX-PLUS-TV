@@ -239,7 +239,7 @@ fun MovieProfileScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        val hasAdminAccess = AdminConstants.isAdminPhone(activeUser.phoneNumber)
+                        val hasAdminAccess = AdminConstants.isAdminUser(activeUser.phoneNumber, activeUser.email)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

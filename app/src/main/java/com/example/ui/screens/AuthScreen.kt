@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.ui.auth.GoogleSignInButton
 import com.example.ui.theme.CinemaBlack
 import com.example.ui.theme.CinemaBorder
 import com.example.ui.theme.CinemaCard
@@ -86,6 +89,8 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     language: String,
     isMandatoryGate: Boolean = false,
+    isGoogleSignInLoading: Boolean = false,
+    onGoogleSignInClick: () -> Unit = {},
     onLoginSuccess: (phone: String, pin: String) -> Unit,
     onRegisterSuccess: (phone: String, pin: String, email: String, name: String, photoUrl: String) -> Unit,
     onSkipOrClose: () -> Unit,
@@ -99,7 +104,9 @@ fun AuthScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Transparent)
-            .padding(16.dp),
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
@@ -113,7 +120,7 @@ fun AuthScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
                     .verticalScroll(scrollState),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -173,7 +180,53 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Cloud-Synced Google Sign-In (Survives updates, reinstalls, and phone switches)
+                GoogleSignInButton(
+                    isLoading = isGoogleSignInLoading,
+                    useSwahili = useSwahili,
+                    onClick = onGoogleSignInClick
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (useSwahili)
+                        "Akaunti na vifurushi vyako huhifadhiwa Cloud milele — havipotei kwenye update."
+                    else
+                        "Your account & paid packages stay backed up in the cloud across updates.",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(CinemaBorder)
+                    )
+                    Text(
+                        text = if (useSwahili) "AU SIMU & PIN" else "OR PHONE & PIN",
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(CinemaBorder)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Auth Mode Tabs (Ingia / Jisajili)
                 TabRow(

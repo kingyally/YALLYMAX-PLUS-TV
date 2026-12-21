@@ -16,26 +16,35 @@ import com.example.data.model.Movie
 import com.example.data.model.MovieCategory
 import com.example.data.repository.MovieRepository
 import com.example.ui.components.TvSubscriptionPlan
+import com.example.data.local.UserAccountEntity
+import com.example.data.remote.CloudPaymentRecord
+import com.example.data.remote.CloudSyncRepository
+import com.example.data.remote.CloudUserProfile
+import com.example.ui.auth.signOutFirebaseAndCredentials
+import com.example.util.AdminConstants
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: MovieRepository
+    private val cloudSync: CloudSyncRepository
 
     init {
         val db = AppDatabase.getDatabase(application)
         repository = MovieRepository(db.movieDao())
-        viewModelScope.launch {
-            syncAllServerChannels(silent = true)
-        }
+        cloudSync = CloudSyncRepository.create(application)
     }
 
     // Reactive movies and channels
@@ -43,12 +52,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.getInitialMovies())
 
     val channels: StateFlow<List<Channel>> = repository.allChannelsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.getInitialChannels())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val categories: StateFlow<List<String>> = repository.allCategoriesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.defaultCategories)
 
-    val liveStreams: StateFlow<List<LiveStream>> = MutableStateFlow(repository.getLiveStreams())
+    val liveStreams: StateFlow<List<LiveStream>> = MutableStateFlow(emptyList())
 
     val venues: List<CinemaVenue> = repository.getVenues()
 
@@ -60,6 +69,71 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     val activeUser: StateFlow<com.example.data.local.UserAccountEntity?> = repository.activeUser
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _cloudUsers = MutableStateFlow<List<UserAccountEntity>>(emptyList())
+    private val _cloudPayments = MutableStateFlow<List<PaymentTransactionRecord>>(emptyList())
+    private val _cloudUserIdToDocId = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    private val _isGoogleSignInLoading = MutableStateFlow(false)
+    val isGoogleSignInLoading: StateFlow<Boolean> = _isGoogleSignInLoading.asStateFlow()
+
+    private var cloudUserJob: Job? = null
+    private var cloudMyPaymentsJob: Job? = null
+    private var cloudAdminUsersJob: Job? = null
+    private var cloudAdminPaymentsJob: Job? = null
+    private var cloudNotificationsJob: Job? = null
+
+    val allUsers: StateFlow<List<UserAccountEntity>> = combine(
+        repository.allUsers,
+        _cloudUsers
+    ) { localUsers, cloudList ->
+        if (cloudList.isEmpty()) localUsers
+        else {
+            val byKey = linkedMapOf<String, UserAccountEntity>()
+            cloudList.forEach { u ->
+                val key = u.email.lowercase().ifBlank { u.phoneNumber }
+                byKey[key] = u
+            }
+            localUsers.forEach { u ->
+                val key = u.email.lowercase().ifBlank { u.phoneNumber }
+                if (!byKey.containsKey(key)) byKey[key] = u
+            }
+            byKey.values.sortedByDescending { it.createdTimestamp }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _sentNotifications = MutableStateFlow<List<SentNotificationRecord>>(loadSentNotifications())
+    val sentNotifications: StateFlow<List<SentNotificationRecord>> = _sentNotifications.asStateFlow()
+
+    private val _localPaymentTransactions = MutableStateFlow<List<PaymentTransactionRecord>>(loadPaymentTransactions())
+    val paymentTransactions: StateFlow<List<PaymentTransactionRecord>> = combine(
+        _localPaymentTransactions,
+        _cloudPayments
+    ) { localList, cloudList ->
+        if (cloudList.isEmpty()) localList
+        else {
+            val merged = linkedMapOf<String, PaymentTransactionRecord>()
+            cloudList.forEach { merged[it.orderId] = it }
+            localList.forEach { if (!merged.containsKey(it.orderId)) merged[it.orderId] = it }
+            merged.values.sortedByDescending { it.timestampMillis }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), loadPaymentTransactions())
+
+    // Mandatory App Update (Force Update / Download New Version)
+    private val _appUpdateConfig = MutableStateFlow(loadAppUpdateConfig())
+    val appUpdateConfig: StateFlow<com.example.data.api.AppUpdateConfig> = _appUpdateConfig.asStateFlow()
+
+    private val _isForceUpdateRequired = MutableStateFlow(false)
+    val isForceUpdateRequired: StateFlow<Boolean> = _isForceUpdateRequired.asStateFlow()
+
+    private val _isCheckingAppUpdate = MutableStateFlow(false)
+    val isCheckingAppUpdate: StateFlow<Boolean> = _isCheckingAppUpdate.asStateFlow()
+
+    private val _lastUpdateCheckMessage = MutableStateFlow<String?>(null)
+    val lastUpdateCheckMessage: StateFlow<String?> = _lastUpdateCheckMessage.asStateFlow()
+
+    private val _forceUpdatePreviewConfig = MutableStateFlow<com.example.data.api.AppUpdateConfig?>(null)
+    val forceUpdatePreviewConfig: StateFlow<com.example.data.api.AppUpdateConfig?> = _forceUpdatePreviewConfig.asStateFlow()
 
     private val _isAuthScreenOpen = MutableStateFlow(false)
     val isAuthScreenOpen = _isAuthScreenOpen.asStateFlow()
@@ -177,7 +251,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     // User Subscription State & Dialog
     private val _isSubscribed = MutableStateFlow(
-        prefs.getBoolean("is_subscribed", false) || (prefs.getLong("subscribed_until", 0L) > System.currentTimeMillis())
+        run {
+            val until = prefs.getLong("subscribed_until", 0L)
+            val active = until > System.currentTimeMillis()
+            if (!active && prefs.getBoolean("is_subscribed", false)) {
+                prefs.edit().putBoolean("is_subscribed", false).apply()
+            }
+            active
+        }
     )
     val isSubscribed: StateFlow<Boolean> = _isSubscribed.asStateFlow()
 
@@ -213,6 +294,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             "👑 Kifurushi Kimewezeshwa: $planName",
             "Umelipia TZS $priceTzs. Chaneli zote 82+ zipo wazi bila kikomo cha sekunde 90."
         )
+
+        // Sync active subscription to cloud Firestore so it survives updates & phone switches
+        if (cloudSync.currentAuthUser() != null) {
+            viewModelScope.launch {
+                cloudSync.updateSubscription(
+                    planName = planName,
+                    expiryMillis = expiryTime,
+                    phoneNumber = activeUser.value?.phoneNumber?.takeUnless { it.startsWith("GGL_") }
+                )
+            }
+        }
     }
 
     // Subscription Plans & Dynamic Pricing Configured by Admin
@@ -301,6 +393,16 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     )
     val harakaPayMerchantId: StateFlow<String> = _harakaPayMerchantId.asStateFlow()
 
+    init {
+        // Launch background startup tasks only after all StateFlow properties are initialized.
+        viewModelScope.launch {
+            syncAllServerChannels(silent = true)
+        }
+        viewModelScope.launch {
+            checkForAppUpdate(silent = true)
+        }
+    }
+
     fun updateHarakaPayConfig(apiKey: String, merchantId: String) {
         prefs.edit()
             .putString("harakapay_api_key", apiKey.trim())
@@ -308,7 +410,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
         _harakaPayApiKey.value = apiKey.trim()
         _harakaPayMerchantId.value = merchantId.trim()
-        showSnack("Mipangilio ya HarakaPay (harakapay.net) imehifadhiwa!")
+        showSnack("Mipangilio ya mfumo wa malipo imehifadhiwa!")
     }
 
     fun setTab(index: Int) {
@@ -374,8 +476,215 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setGoogleSignInLoading(loading: Boolean) {
+        _isGoogleSignInLoading.value = loading
+    }
+
+    fun onGoogleSignInSuccess(firebaseUser: FirebaseUser, silent: Boolean = false) {
+        viewModelScope.launch {
+            _isGoogleSignInLoading.value = true
+            try {
+                val existingLocalPhone = activeUser.value?.phoneNumber
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("GGL_") }
+                val profileResult = cloudSync.upsertUserProfile(firebaseUser, phoneOverride = existingLocalPhone)
+                val profile = profileResult.getOrNull()
+
+                val resolvedPhone = profile?.phoneNumber?.takeIf { it.isNotBlank() }
+                    ?: existingLocalPhone
+                    ?: "GGL_${firebaseUser.uid.take(10)}"
+                val resolvedEmail = profile?.email?.takeIf { it.isNotBlank() } ?: (firebaseUser.email ?: "")
+                val resolvedName = profile?.fullName?.takeIf { it.isNotBlank() }
+                    ?: firebaseUser.displayName
+                    ?: resolvedEmail.substringBefore("@")
+                    .ifBlank { "Mtumiaji" }
+                val resolvedPhoto = profile?.photoUrl?.takeIf { it.isNotBlank() }
+                    ?: firebaseUser.photoUrl?.toString()
+                    ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&q=80"
+
+                val savedLocal = repository.saveCloudUserLocally(
+                    UserAccountEntity(
+                        phoneNumber = resolvedPhone,
+                        pin = "0000",
+                        email = resolvedEmail,
+                        fullName = resolvedName,
+                        photoUrl = resolvedPhoto,
+                        isLoggedIn = true,
+                        isAdmin = AdminConstants.isAdminUser(resolvedPhone, resolvedEmail)
+                    )
+                )
+
+                if (profile != null) {
+                    applyCloudSubscription(profile)
+                }
+
+                startCloudListeners(firebaseUser)
+
+                _isAuthScreenOpen.value = false
+                if (savedLocal.isAdmin) {
+                    _isAdminLoggedIn.value = true
+                }
+                if (!silent) {
+                    showSnack(
+                        if (_language.value == "sw")
+                            "Karibu $resolvedName! Akaunti na vifurushi vyako vimeunganishwa na Cloud."
+                        else
+                            "Welcome $resolvedName! Your account is synced to the cloud."
+                    )
+                }
+            } finally {
+                _isGoogleSignInLoading.value = false
+            }
+        }
+    }
+
+    fun onGoogleSignInError(message: String) {
+        _isGoogleSignInLoading.value = false
+        showSnack(message)
+    }
+
+    private fun applyCloudSubscription(profile: CloudUserProfile) {
+        val cloudActive = profile.hasActiveSubscription
+        val localUntil = prefs.getLong("subscribed_until", 0L)
+        if (cloudActive && profile.subscribedUntilMillis >= localUntil) {
+            prefs.edit()
+                .putBoolean("is_subscribed", true)
+                .putString("subscription_plan", profile.subscriptionPlan)
+                .putLong("subscribed_until", profile.subscribedUntilMillis)
+                .apply()
+            _isSubscribed.value = true
+            _subscriptionPlan.value = profile.subscriptionPlan.ifBlank { "Kifurushi VIP" }
+        } else if (localUntil > System.currentTimeMillis() && localUntil > profile.subscribedUntilMillis) {
+            // Migrate any active local subscription up to Cloud so it won't be lost on updates.
+            val currentPlan = _subscriptionPlan.value ?: "Kifurushi VIP"
+            viewModelScope.launch {
+                cloudSync.updateSubscription(currentPlan, localUntil)
+            }
+        }
+    }
+
+    private fun startCloudListeners(firebaseUser: FirebaseUser) {
+        stopCloudListeners()
+        val uid = firebaseUser.uid
+
+        cloudUserJob = viewModelScope.launch {
+            cloudSync.observeCurrentUser(uid).collect { profile ->
+                if (profile != null) {
+                    applyCloudSubscription(profile)
+                }
+            }
+        }
+
+        val isVerifiedCloudAdmin = AdminConstants.isAdminEmail(firebaseUser.email) && firebaseUser.isEmailVerified
+        if (isVerifiedCloudAdmin) {
+            cloudAdminUsersJob = viewModelScope.launch {
+                cloudSync.observeAllUsersForAdmin().collect { users ->
+                    val map = mutableMapOf<String, String>()
+                    _cloudUsers.value = users.map { u ->
+                        val phoneKey = u.phoneNumber.ifBlank { "GGL_${u.userId.take(10)}" }
+                        map[phoneKey] = u.userId
+                        UserAccountEntity(
+                            phoneNumber = phoneKey,
+                            pin = "••••",
+                            email = u.email,
+                            fullName = u.fullName.ifBlank { u.email.substringBefore("@") },
+                            photoUrl = u.photoUrl,
+                            isLoggedIn = false,
+                            isAdmin = AdminConstants.isAdminUser(u.phoneNumber, u.email),
+                            createdTimestamp = u.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    }
+                    _cloudUserIdToDocId.value = map
+                }
+            }
+            cloudAdminPaymentsJob = viewModelScope.launch {
+                cloudSync.observeAllPaymentsForAdmin().collect { cloudPays ->
+                    _cloudPayments.value = cloudPays.map { it.toPaymentTransactionRecord() }
+                }
+            }
+        } else {
+            cloudMyPaymentsJob = viewModelScope.launch {
+                cloudSync.observeMyPayments(uid).collect { myPays ->
+                    _cloudPayments.value = myPays.map { it.toPaymentTransactionRecord() }
+                }
+            }
+        }
+
+        cloudNotificationsJob = viewModelScope.launch {
+            val seenKey = "seen_broadcast_ids"
+            val adminPrefs = getApplication<Application>()
+                .getSharedPreferences("sinema_admin_prefs", Context.MODE_PRIVATE)
+            val seenIds = (adminPrefs.getStringSet(seenKey, emptySet()) ?: emptySet()).toMutableSet()
+            val isFirstSnapshot = mutableListOf(true)
+            cloudSync.observeBroadcastNotifications().collect { items ->
+                if (items.isNotEmpty()) {
+                    _sentNotifications.value = items.map { n ->
+                        SentNotificationRecord(
+                            id = n.id,
+                            title = n.title,
+                            message = n.message,
+                            sentAtMillis = n.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    }
+                    val cutoff = System.currentTimeMillis() - (5 * 60 * 1000L)
+                    var changed = false
+                    items.forEach { n ->
+                        if (n.id.isNotBlank() && !seenIds.contains(n.id)) {
+                            val ts = n.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                            if (!isFirstSnapshot[0] || ts >= cutoff) {
+                                com.example.util.NotificationHelper.showCustomNotification(
+                                    getApplication(),
+                                    n.title,
+                                    n.message
+                                )
+                            }
+                            seenIds.add(n.id)
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        adminPrefs.edit().putStringSet(seenKey, seenIds.toList().takeLast(50).toSet()).apply()
+                    }
+                }
+                isFirstSnapshot[0] = false
+            }
+        }
+    }
+
+    private fun stopCloudListeners() {
+        cloudUserJob?.cancel()
+        cloudMyPaymentsJob?.cancel()
+        cloudAdminUsersJob?.cancel()
+        cloudAdminPaymentsJob?.cancel()
+        cloudNotificationsJob?.cancel()
+        cloudUserJob = null
+        cloudMyPaymentsJob = null
+        cloudAdminUsersJob = null
+        cloudAdminPaymentsJob = null
+        cloudNotificationsJob = null
+    }
+
+    private fun CloudPaymentRecord.toPaymentTransactionRecord(): PaymentTransactionRecord {
+        return PaymentTransactionRecord(
+            orderId = orderId,
+            phoneNumber = phoneNumber,
+            planName = planName,
+            provider = provider,
+            amountTzs = amountTzs.toInt(),
+            status = status,
+            timestampMillis = updatedAt?.toDate()?.time ?: createdAt?.toDate()?.time ?: 0L
+        )
+    }
+
     fun logoutUser() {
         viewModelScope.launch {
+            withContext(NonCancellable) {
+                stopCloudListeners()
+                _cloudUsers.value = emptyList()
+                _cloudPayments.value = emptyList()
+                _cloudUserIdToDocId.value = emptyMap()
+                _isAdminLoggedIn.value = false
+                signOutFirebaseAndCredentials(getApplication())
+            }
             repository.logoutUser()
             showSnack(
                 if (_language.value == "sw") "Umetoka kwenye akaunti yako"
@@ -561,13 +870,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             val channel = Channel(
                 id = cleanId,
                 name = channelName,
-                category = category.trim().ifEmpty { "Sinema & Burudani" },
-                currentShow = "Matangazo Mubashara (Live Stream)",
-                nextShow = "Vipindi Vinavyofuata",
-                resolution = if (streamType == "dash") "Full HD 1080p" else "HD 720p/1080p",
+                category = category.trim().ifEmpty { matchedChannel?.category?.takeIf { it.isNotBlank() } ?: mapServerChannelToCategory(cleanId, channelName) },
+                currentShow = matchedChannel?.currentShow ?: "Matangazo Mubashara (Live Stream)",
+                nextShow = matchedChannel?.nextShow ?: "Vipindi Vinavyofuata",
+                resolution = matchedChannel?.resolution ?: (if (streamType == "dash") "Full HD 1080p" else "HD 720p/1080p"),
                 logoUrl = logo,
-                viewersCount = (3000..35000).random(),
-                description = "Chaneli rasmi ya $channelName inayorushwa moja kwa moja kupitia huduma ya YALLYMAX PLUS TV.",
+                viewersCount = matchedChannel?.viewersCount ?: (3000..35000).random(),
+                description = matchedChannel?.description ?: "Chaneli rasmi ya $channelName inayorushwa moja kwa moja kupitia YALLYMOVIES PLUS.",
                 serverId = cleanId,
                 streamType = streamType
             )
@@ -615,46 +924,57 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncAllServerChannels(silent: Boolean = false) {
         viewModelScope.launch {
+            val sourcePrefs = getApplication<Application>()
+                .getSharedPreferences("yallymax_tv_prefs", Context.MODE_PRIVATE)
+            val currentSourceTag = "unlimitedtv.online_v3"
+            if (sourcePrefs.getString("channels_server_source", null) != currentSourceTag) {
+                // Wipe all stale live channels cached from any previous server or build.
+                repository.clearAllAdminChannels()
+                sourcePrefs.edit().putString("channels_server_source", currentSourceTag).apply()
+            }
+
             if (!silent) {
-                _snackMessage.value = if (_language.value == "sw") "Inaanza kupakua chaneli zote kutoka server..." else "Syncing all channels from server..."
+                _snackMessage.value = if (_language.value == "sw") "Inaanza kupakua chaneli zote kutoka unlimitedtv.online..." else "Syncing all channels from unlimitedtv.online..."
             }
             val result = com.example.data.api.UnlimitedChannelService.fetchChannels()
             result.onSuccess { serverList ->
-                var addedCount = 0
-                for (sc in serverList) {
-                    val cat = mapServerChannelToCategory(sc.id, sc.name)
-                    val channel = Channel(
+                val mappedChannels = serverList.map { sc ->
+                    val cat = sc.category?.takeIf { it.isNotBlank() } ?: mapServerChannelToCategory(sc.id, sc.name)
+                    Channel(
                         id = sc.id,
                         name = sc.name,
                         category = cat,
-                        currentShow = "Matangazo Mubashara (Live)",
-                        nextShow = "Vipindi Vinavyofuata",
-                        resolution = if (sc.streamType == "dash") "Full HD 1080p" else "HD 720p/1080p",
+                        currentShow = sc.currentShow ?: "Matangazo Mubashara (Live)",
+                        nextShow = sc.nextShow ?: "Vipindi Vinavyofuata",
+                        resolution = sc.resolution ?: (if (sc.streamType == "dash") "Full HD 1080p" else "HD 720p/1080p"),
                         logoUrl = sc.logoUrl ?: "https://images.unsplash.com/photo-1594909122845-11baa439b7bf?w=400&q=80",
-                        viewersCount = (4000..45000).random(),
-                        description = "Chaneli ya ${sc.name} inayorushwa mubashara kupitia YALLYMAX PLUS TV.",
+                        viewersCount = sc.viewersCount ?: (4000..45000).random(),
+                        description = sc.description ?: "Chaneli ya ${sc.name} inayorushwa mubashara kupitia YALLYMOVIES PLUS.",
                         serverId = sc.id,
                         streamType = sc.streamType
                     )
-                    repository.addAdminChannel(channel)
-                    addedCount++
+                }
+                if (mappedChannels.isNotEmpty()) {
+                    repository.replaceAllAdminChannels(mappedChannels)
+                } else {
+                    repository.clearAllAdminChannels()
                 }
                 if (!silent) {
                     showSnack(
-                        if (_language.value == "sw") "Chaneli zote $addedCount zimesawazishwa na ziko tayari kucheza!"
-                        else "All $addedCount channels synced and ready to stream!"
+                        if (_language.value == "sw") "Chaneli zote ${mappedChannels.size} kutoka unlimitedtv.online zimesawazishwa!"
+                        else "All ${mappedChannels.size} channels from unlimitedtv.online synced!"
                     )
                 }
             }.onFailure { err ->
                 if (!silent) {
-                    showSnack("Hitilafu ya kusawazisha: ${err.message}")
+                    showSnack("Hitilafu ya kusawazisha unlimitedtv.online: ${err.message}")
                 }
             }
         }
     }
 
     private fun mapServerChannelToCategory(id: String, name: String): String {
-        val lower = "$id $name".lowercase()
+        val lower = "$id $name".lowercase().replace("-", "").replace("_", "")
         return when {
             lower.contains("sport") || lower.contains("league") || lower.contains("wwe") ||
             lower.contains("ufc") || lower.contains("barca") || lower.contains("madrid") ||
@@ -664,8 +984,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             lower.contains("cartoon") || lower.contains("baby") || lower.contains("kid") ||
             lower.contains("cbeebies") || lower.contains("bean") || lower.contains("watoto") -> "Uhuishaji & Watoto"
 
-            lower.contains("bongo") || lower.contains("wasafi") || lower.contains("azam-one") ||
-            lower.contains("azam-two") || lower.contains("sinema-zetu") || lower.contains("dodoma") ||
+            lower.contains("bongo") || lower.contains("wasafi") || lower.contains("azamone") ||
+            lower.contains("azamtwo") || lower.contains("sinemazetu") || lower.contains("dodoma") ||
             lower.contains("crown") || lower.contains("utv") || lower.contains("zbc") -> "Bongo Movies"
 
             lower.contains("movie") || lower.contains("action") || lower.contains("cinema") ||
@@ -901,16 +1221,301 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteUserAccount(phone: String) {
+        if (com.example.util.AdminConstants.isAdminPhone(phone)) {
+            showSnack(
+                if (_language.value == "sw") "Akaunti ya Msimamizi Mkuu haiwezi kufutwa!"
+                else "Super Admin account cannot be deleted!"
+            )
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteUser(phone)
+            val cloudUid = _cloudUserIdToDocId.value[phone]
+            if (!cloudUid.isNullOrBlank() && cloudSync.currentAuthUser() != null) {
+                cloudSync.deleteUserById(cloudUid)
+            }
+            showSnack(
+                if (_language.value == "sw") "Mtumiaji ($phone) ameondolewa."
+                else "User ($phone) removed."
+            )
+        }
+    }
+
     fun sendBroadcastNotification(title: String, message: String) {
+        val finalTitle = title.trim().ifEmpty { "Taarifa Mpya ya YALLYMOVIES PLUS" }.take(120)
+        val finalMessage = message.trim().ifEmpty { "Tazama habari mpya za filamu na chaneli zetu!" }.take(500)
+        val notifId = "ntf_${System.currentTimeMillis()}"
+
+        // Mark as seen locally so Admin does not receive a duplicate popup from the cloud listener
+        val adminPrefs = getApplication<Application>()
+            .getSharedPreferences("sinema_admin_prefs", Context.MODE_PRIVATE)
+        val seenIds = (adminPrefs.getStringSet("seen_broadcast_ids", emptySet()) ?: emptySet()).toMutableSet()
+        seenIds.add(notifId)
+        adminPrefs.edit().putStringSet("seen_broadcast_ids", seenIds.toList().takeLast(50).toSet()).apply()
+
         com.example.util.NotificationHelper.showCustomNotification(
             getApplication(),
-            title.trim().ifEmpty { "Taarifa Mpya ya Sinema" },
-            message.trim().ifEmpty { "Tazama habari mpya za filamu na chaneli zetu!" }
+            finalTitle,
+            finalMessage
         )
+        val record = SentNotificationRecord(
+            id = notifId,
+            title = finalTitle,
+            message = finalMessage,
+            sentAtMillis = System.currentTimeMillis()
+        )
+        val updated = (listOf(record) + _sentNotifications.value).take(30)
+        _sentNotifications.value = updated
+        saveSentNotifications(updated)
+
+        if (cloudSync.currentAuthUser() != null) {
+            viewModelScope.launch {
+                val res = cloudSync.publishBroadcastNotification(notifId, finalTitle, finalMessage)
+                if (res.isSuccess) {
+                    showSnack(
+                        if (_language.value == "sw") "Taarifa imetumwa Cloud kwa watumiaji wote!"
+                        else "Broadcast published to all cloud users!"
+                    )
+                } else {
+                    showSnack(
+                        if (_language.value == "sw") "Imeonekana kwenye simu yako (ingia na Google kama Admin kutuma kwa wote)."
+                        else "Shown locally (sign in as cloud Admin to broadcast to all)."
+                    )
+                }
+            }
+        } else {
+            showSnack(
+                if (_language.value == "sw") "Taarifa imeonekana kwenye simu yako (ingia na Google kutuma kwa wote)."
+                else "Notification shown locally (sign in with Google to broadcast)."
+            )
+        }
+    }
+
+    private fun saveSentNotifications(list: List<SentNotificationRecord>) {
+        val prefs = getApplication<android.app.Application>()
+            .getSharedPreferences("sinema_admin_prefs", android.content.Context.MODE_PRIVATE)
+        val arr = org.json.JSONArray()
+        list.forEach { n ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", n.id)
+                    .put("title", n.title)
+                    .put("message", n.message)
+                    .put("sentAtMillis", n.sentAtMillis)
+            )
+        }
+        prefs.edit().putString("sent_notifications_json", arr.toString()).apply()
+    }
+
+    private fun loadSentNotifications(): List<SentNotificationRecord> {
+        val prefs = getApplication<android.app.Application>()
+            .getSharedPreferences("sinema_admin_prefs", android.content.Context.MODE_PRIVATE)
+        val raw = prefs.getString("sent_notifications_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        SentNotificationRecord(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            message = o.optString("message"),
+                            sentAtMillis = o.optLong("sentAtMillis")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun recordPaymentTransaction(
+        orderId: String,
+        phoneNumber: String,
+        planName: String,
+        provider: String,
+        amountTzs: Int,
+        status: String
+    ) {
+        val cleanOrderId = orderId.trim().ifEmpty { "hp_${System.currentTimeMillis()}" }
+        val record = PaymentTransactionRecord(
+            orderId = cleanOrderId,
+            phoneNumber = phoneNumber.trim(),
+            planName = planName.trim(),
+            provider = provider.trim(),
+            amountTzs = amountTzs.coerceAtLeast(0),
+            status = status.trim().lowercase(),
+            timestampMillis = System.currentTimeMillis()
+        )
+        // Deduplicate by orderId so re-checking a timeout order updates it cleanly instead of double counting.
+        val existing = _localPaymentTransactions.value.filterNot { it.orderId == cleanOrderId }
+        val updated = (listOf(record) + existing).take(500)
+        _localPaymentTransactions.value = updated
+        savePaymentTransactions(updated)
+
+        // Persist transaction to cloud Firestore so Admin sees real payments from every phone.
+        if (cloudSync.currentAuthUser() != null) {
+            viewModelScope.launch {
+                cloudSync.recordPayment(
+                    orderId = cleanOrderId,
+                    phoneNumber = record.phoneNumber,
+                    planName = record.planName,
+                    provider = record.provider,
+                    amountTzs = record.amountTzs,
+                    status = record.status
+                )
+                if (record.phoneNumber.isNotBlank()) {
+                    cloudSync.updateUserPhone(record.phoneNumber)
+                }
+            }
+        }
+    }
+
+    private fun savePaymentTransactions(list: List<PaymentTransactionRecord>) {
+        val adminPrefs = getApplication<Application>()
+            .getSharedPreferences("sinema_admin_prefs", Context.MODE_PRIVATE)
+        val arr = org.json.JSONArray()
+        list.forEach { tx ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("orderId", tx.orderId)
+                    .put("phoneNumber", tx.phoneNumber)
+                    .put("planName", tx.planName)
+                    .put("provider", tx.provider)
+                    .put("amountTzs", tx.amountTzs)
+                    .put("status", tx.status)
+                    .put("timestampMillis", tx.timestampMillis)
+            )
+        }
+        adminPrefs.edit().putString("payment_transactions_json", arr.toString()).apply()
+    }
+
+    private fun loadPaymentTransactions(): List<PaymentTransactionRecord> {
+        val adminPrefs = getApplication<Application>()
+            .getSharedPreferences("sinema_admin_prefs", Context.MODE_PRIVATE)
+        val raw = adminPrefs.getString("payment_transactions_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val orderId = o.optString("orderId", "")
+                    if (orderId.isBlank()) continue
+                    add(
+                        PaymentTransactionRecord(
+                            orderId = orderId,
+                            phoneNumber = o.optString("phoneNumber", ""),
+                            planName = o.optString("planName", ""),
+                            provider = o.optString("provider", ""),
+                            amountTzs = o.optInt("amountTzs", 0),
+                            status = o.optString("status", "failed"),
+                            timestampMillis = o.optLong("timestampMillis", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun loadAppUpdateConfig(): com.example.data.api.AppUpdateConfig {
+        val cfgPrefs = getApplication<Application>()
+            .getSharedPreferences("yallymax_tv_prefs", Context.MODE_PRIVATE)
+        val defaults = com.example.data.api.AppUpdateConfig()
+        return com.example.data.api.AppUpdateConfig(
+            remoteConfigUrl = cfgPrefs.getString("update_remote_url", "") ?: "",
+            minRequiredVersionCode = cfgPrefs.getInt("update_min_version_code", defaults.minRequiredVersionCode),
+            latestVersionName = cfgPrefs.getString("update_latest_version_name", defaults.latestVersionName) ?: defaults.latestVersionName,
+            forceUpdateEnabled = cfgPrefs.getBoolean("update_force_enabled", defaults.forceUpdateEnabled),
+            updateUrl = cfgPrefs.getString("update_download_url", defaults.updateUrl) ?: defaults.updateUrl,
+            updateMessage = cfgPrefs.getString("update_message", defaults.updateMessage) ?: defaults.updateMessage,
+            whatsNew = cfgPrefs.getString("update_whats_new", defaults.whatsNew) ?: defaults.whatsNew
+        )
+    }
+
+    fun saveAppUpdateConfig(config: com.example.data.api.AppUpdateConfig) {
+        val cfgPrefs = getApplication<Application>()
+            .getSharedPreferences("yallymax_tv_prefs", Context.MODE_PRIVATE)
+        cfgPrefs.edit()
+            .putString("update_remote_url", config.remoteConfigUrl.trim())
+            .putInt("update_min_version_code", config.minRequiredVersionCode.coerceAtLeast(1))
+            .putString("update_latest_version_name", config.latestVersionName.trim())
+            .putBoolean("update_force_enabled", config.forceUpdateEnabled)
+            .putString("update_download_url", config.updateUrl.trim())
+            .putString("update_message", config.updateMessage.trim())
+            .putString("update_whats_new", config.whatsNew.trim())
+            .apply()
+        _appUpdateConfig.value = config
         showSnack(
-            if (_language.value == "sw") "Taarifa (Notification) imetumwa kwenye simu!"
-            else "Notification sent to system!"
+            if (_language.value == "sw") "Mipangilio ya toleo jipya imehifadhiwa!"
+            else "App update settings saved!"
         )
+        if (config.remoteConfigUrl.isNotBlank()) {
+            checkForAppUpdate(overrideUrl = config.remoteConfigUrl, silent = true)
+        }
+    }
+
+    fun checkForAppUpdate(overrideUrl: String? = null, silent: Boolean = false) {
+        val targetUrl = (overrideUrl ?: _appUpdateConfig.value.remoteConfigUrl).trim()
+        if (targetUrl.isEmpty()) {
+            if (!silent) {
+                _lastUpdateCheckMessage.value = if (_language.value == "sw") {
+                    "Weka Remote JSON URL kwanza (mfano https://.../version.json)."
+                } else {
+                    "Enter a Remote JSON URL first (HTTPS)."
+                }
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _isCheckingAppUpdate.value = true
+            val result = com.example.data.api.AppUpdateService.fetchRemoteUpdateConfig(targetUrl)
+            result.onSuccess { remoteCfg ->
+                _appUpdateConfig.value = remoteCfg
+                val needsForce = remoteCfg.requiresForceUpdate
+                _isForceUpdateRequired.value = needsForce
+                val cfgPrefs = getApplication<Application>()
+                    .getSharedPreferences("yallymax_tv_prefs", Context.MODE_PRIVATE)
+                cfgPrefs.edit()
+                    .putString("update_remote_url", remoteCfg.remoteConfigUrl)
+                    .putInt("update_min_version_code", remoteCfg.minRequiredVersionCode)
+                    .putString("update_latest_version_name", remoteCfg.latestVersionName)
+                    .putBoolean("update_force_enabled", remoteCfg.forceUpdateEnabled)
+                    .putString("update_download_url", remoteCfg.updateUrl)
+                    .putString("update_message", remoteCfg.updateMessage)
+                    .putString("update_whats_new", remoteCfg.whatsNew)
+                    .apply()
+                _lastUpdateCheckMessage.value = if (needsForce) {
+                    "✅ Seva inahitaji toleo v${remoteCfg.latestVersionName} (Build ${remoteCfg.minRequiredVersionCode}+). Force Update imewashwa!"
+                } else {
+                    "✅ Imeunganishwa! Toleo lako (Build ${com.example.BuildConfig.VERSION_CODE}) linakidhi mahitaji ya seva (min ${remoteCfg.minRequiredVersionCode})."
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _lastUpdateCheckMessage.value = "❌ ${err.message}"
+                }
+            }
+            _isCheckingAppUpdate.value = false
+        }
+    }
+
+    fun openForceUpdatePreview(draftConfig: com.example.data.api.AppUpdateConfig) {
+        val previewMin = draftConfig.minRequiredVersionCode.coerceAtLeast(com.example.BuildConfig.VERSION_CODE + 1)
+        val previewName = if (draftConfig.minRequiredVersionCode <= com.example.BuildConfig.VERSION_CODE) {
+            "$previewMin.0"
+        } else {
+            draftConfig.latestVersionName
+        }
+        _forceUpdatePreviewConfig.value = draftConfig.copy(
+            minRequiredVersionCode = previewMin,
+            latestVersionName = previewName,
+            forceUpdateEnabled = true
+        )
+    }
+
+    fun closeForceUpdatePreview() {
+        _forceUpdatePreviewConfig.value = null
     }
 
     fun cancelTicket(ticketId: String) {
@@ -930,4 +1535,24 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     private fun showSnack(msg: String) {
         _snackMessage.value = msg
     }
+}
+
+data class SentNotificationRecord(
+    val id: String,
+    val title: String,
+    val message: String,
+    val sentAtMillis: Long
+)
+
+data class PaymentTransactionRecord(
+    val orderId: String,
+    val phoneNumber: String,
+    val planName: String,
+    val provider: String,
+    val amountTzs: Int,
+    val status: String, // "completed", "failed", "timeout"
+    val timestampMillis: Long
+) {
+    val isCompleted: Boolean
+        get() = status.equals("completed", ignoreCase = true)
 }

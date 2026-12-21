@@ -23,22 +23,59 @@ data class HarakaPayResponse(
 
 data class HarakaPayStatusResponse(
     val success: Boolean,
-    val status: String, // "processing", "completed", "successful", "failed", "cancelled"
+    val status: String, // "processing", "pending", "completed", "successful", "paid", "failed", "cancelled", "expired"
     val orderId: String,
     val amount: Int = 0,
     val completedAt: String? = null,
     val error: String? = null
-)
+) {
+    val normalizedStatus: String
+        get() = status.trim().lowercase()
+
+    val isPaid: Boolean
+        get() = success && normalizedStatus in PAID_STATUSES
+
+    val isTerminalFailure: Boolean
+        get() = normalizedStatus in FAILED_STATUSES
+
+    fun matchesExpectedAmount(expectedAmount: Int): Boolean {
+        // Some status payloads omit amount (0); when provided, require it covers the plan price.
+        return amount <= 0 || amount >= expectedAmount
+    }
+
+    companion object {
+        private val PAID_STATUSES = setOf("completed", "successful", "paid", "success")
+        private val FAILED_STATUSES = setOf("failed", "cancelled", "canceled", "expired", "rejected", "error")
+    }
+}
 
 object HarakaPayService {
     private const val TAG = "HarakaPayService"
     private const val BASE_URL = "https://harakapay.net/api/v1"
+    private val TZ_PHONE_REGEX = Regex("^0[67]\\d{8}$")
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .connectionPool(okhttp3.ConnectionPool(5, 5, TimeUnit.MINUTES))
         .build()
+
+    /**
+     * Pre-warms DNS and TLS connection when the payment dialog opens so tapping "Pay Now"
+     * dispatches the USSD Push immediately without handshake latency.
+     */
+    suspend fun warmUpConnection() = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("$BASE_URL/status/warmup")
+                .head()
+                .build()
+            client.newCall(req).execute().use { /* connection cached in pool */ }
+        }
+    }
 
     /**
      * Initiates real live automatic USSD Push payment via HarakaPay (harakapay.net/api/v1/collect)
@@ -51,8 +88,31 @@ object HarakaPayService {
         planName: String = "",
         provider: String = ""
     ): HarakaPayResponse = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
         val sanitizedPhone = sanitizeTanzanianPhone(phoneNumber)
-        val validAmount = if (amountTzs < 200) 200 else amountTzs
+        val validAmount = amountTzs.coerceAtLeast(200)
+
+        if (trimmedKey.isEmpty()) {
+            return@withContext HarakaPayResponse(
+                success = false,
+                orderId = "",
+                message = "Mfumo wa malipo haujasanidiwa bado. Tafadhali wasiliana na huduma kwa wateja.",
+                amount = validAmount,
+                status = "failed",
+                error = "Missing API key"
+            )
+        }
+
+        if (!isValidTanzanianPhone(sanitizedPhone)) {
+            return@withContext HarakaPayResponse(
+                success = false,
+                orderId = "",
+                message = "Namba ya simu si sahihi. Tumia mfumo wa 07XXXXXXXX au 06XXXXXXXX.",
+                amount = validAmount,
+                status = "failed",
+                error = "Invalid phone number"
+            )
+        }
 
         val jsonPayload = JSONObject().apply {
             put("phone", sanitizedPhone)
@@ -65,42 +125,62 @@ object HarakaPayService {
 
             val request = Request.Builder()
                 .url("$BASE_URL/collect")
-                .addHeader("X-API-Key", apiKey.trim())
+                .addHeader("X-API-Key", trimmedKey)
+                .addHeader("Accept", "application/json")
                 .addHeader("Content-Type", "application/json")
                 .post(body)
                 .build()
 
-            Log.d(TAG, "Requesting HarakaPay USSD Push: phone=$sanitizedPhone, amount=$validAmount at $BASE_URL/collect")
+            Log.d(TAG, "Requesting HarakaPay USSD Push: amount=$validAmount at $BASE_URL/collect")
 
             client.newCall(request).execute().use { response ->
-                val responseBody = response.body?.string() ?: ""
-                Log.d(TAG, "HarakaPay collect code=${response.code}, body=$responseBody")
+                val responseBody = response.body?.string().orEmpty().trim()
+                Log.d(TAG, "HarakaPay collect HTTP ${response.code}")
 
-                if (responseBody.isNotEmpty()) {
-                    val json = JSONObject(responseBody)
+                val json = if (responseBody.startsWith("{")) {
+                    runCatching { JSONObject(responseBody) }.getOrNull()
+                } else null
+
+                if (json != null) {
                     val isSuccess = json.optBoolean("success", false)
                     val orderId = json.optString("order_id", "")
+                        .ifBlank { json.optString("orderId", "") }
+                        .ifBlank { json.optJSONObject("data")?.optString("order_id", "").orEmpty() }
                     val msg = json.optString("message", "")
-                    val err = json.optString("error", null)
+                    val err = json.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
 
-                    if (isSuccess && orderId.isNotEmpty()) {
+                    if (response.isSuccessful && isSuccess && orderId.isNotBlank()) {
                         return@withContext HarakaPayResponse(
                             success = true,
-                            orderId = orderId,
-                            message = if (msg.isNotEmpty()) msg else "USSD push imetumwa kwenye simu yako. Weka PIN kukamilisha malipo.",
+                            orderId = orderId.trim(),
+                            message = msg.ifBlank {
+                                "Ombi la USSD Push limetumwa kwenye simu yako. Weka PIN kukamilisha malipo."
+                            },
                             amount = validAmount,
                             status = "processing"
                         )
                     } else {
+                        val failureMsg = err ?: msg.ifBlank {
+                            "Ombi la malipo halikufanikiwa (HTTP ${response.code})."
+                        }
                         return@withContext HarakaPayResponse(
                             success = false,
                             orderId = "",
-                            message = err ?: msg.ifEmpty { "Ombi la malipo halikufanikiwa." },
+                            message = failureMsg,
                             amount = validAmount,
                             status = "failed",
-                            error = err ?: msg
+                            error = failureMsg
                         )
                     }
+                } else {
+                    return@withContext HarakaPayResponse(
+                        success = false,
+                        orderId = "",
+                        message = "Jibu lisilotarajiwa kutoka mfumo wa malipo (HTTP ${response.code}). Jaribu tena.",
+                        amount = validAmount,
+                        status = "failed",
+                        error = "HTTP ${response.code}"
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -108,20 +188,12 @@ object HarakaPayService {
             return@withContext HarakaPayResponse(
                 success = false,
                 orderId = "",
-                message = "Hitilafu ya mtandao ya HarakaPay: ${e.localizedMessage ?: "Tafadhali jaribu tena"}",
+                message = "Hitilafu ya mtandao wakati wa malipo. Tafadhali jaribu tena.",
                 amount = validAmount,
                 status = "error",
                 error = e.localizedMessage
             )
         }
-
-        return@withContext HarakaPayResponse(
-            success = false,
-            orderId = "",
-            message = "Huduma ya HarakaPay haikupokea ombi.",
-            amount = validAmount,
-            status = "failed"
-        )
     }
 
     /**
@@ -131,43 +203,77 @@ object HarakaPayService {
         apiKey: String,
         orderId: String
     ): HarakaPayStatusResponse = withContext(Dispatchers.IO) {
-        if (orderId.isBlank()) {
+        val trimmedKey = apiKey.trim()
+        val trimmedOrderId = orderId.trim()
+
+        if (trimmedOrderId.isBlank()) {
             return@withContext HarakaPayStatusResponse(false, "invalid", orderId, error = "Order ID haipo")
         }
+        if (trimmedKey.isBlank()) {
+            return@withContext HarakaPayStatusResponse(false, "invalid", trimmedOrderId, error = "API Key haipo")
+        }
+
+        val encodedOrderId = runCatching {
+            java.net.URLEncoder.encode(trimmedOrderId, "UTF-8")
+        }.getOrDefault(trimmedOrderId)
 
         try {
             val request = Request.Builder()
-                .url("$BASE_URL/status/$orderId")
-                .addHeader("X-API-Key", apiKey.trim())
+                .url("$BASE_URL/status/$encodedOrderId")
+                .addHeader("X-API-Key", trimmedKey)
+                .addHeader("Accept", "application/json")
                 .get()
                 .build()
 
             client.newCall(request).execute().use { response ->
-                val responseBody = response.body?.string() ?: ""
-                Log.d(TAG, "HarakaPay status code=${response.code}, body=$responseBody")
+                val responseBody = response.body?.string().orEmpty().trim()
+                Log.d(TAG, "HarakaPay status HTTP ${response.code} for orderId=$trimmedOrderId")
 
-                if (responseBody.isNotEmpty()) {
-                    val json = JSONObject(responseBody)
-                    val isSuccess = json.optBoolean("success", false)
-                    val paymentObj = json.optJSONObject("payment")
-                    val status = paymentObj?.optString("status", "processing") ?: "processing"
-                    val amount = paymentObj?.optInt("amount", 0) ?: 0
-                    val completedAt = paymentObj?.optString("completed_at", null)
+                val json = if (responseBody.startsWith("{")) {
+                    runCatching { JSONObject(responseBody) }.getOrNull()
+                } else null
+
+                if (json != null) {
+                    val isSuccess = response.isSuccessful && json.optBoolean("success", false)
+                    val paymentObj = json.optJSONObject("payment") ?: json.optJSONObject("data")
+                    val status = paymentObj?.optString("status", "")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: json.optString("status", "processing").ifBlank { "processing" }
+                    val amount = paymentObj?.optInt("amount", 0)
+                        ?.takeIf { it > 0 }
+                        ?: json.optInt("amount", 0)
+                    val completedAt = (paymentObj?.optString("completed_at", "")
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                        ?: json.optString("completed_at", "").takeIf { it.isNotBlank() && it != "null" })
+                    val err = json.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                        ?: json.optString("message", "").takeIf { !isSuccess && it.isNotBlank() && it != "null" }
 
                     return@withContext HarakaPayStatusResponse(
                         success = isSuccess,
-                        status = status.lowercase(),
-                        orderId = orderId,
+                        status = status.trim().lowercase(),
+                        orderId = trimmedOrderId,
                         amount = amount,
-                        completedAt = completedAt
+                        completedAt = completedAt,
+                        error = err
                     )
                 }
+
+                return@withContext HarakaPayStatusResponse(
+                    success = false,
+                    status = "unknown",
+                    orderId = trimmedOrderId,
+                    error = "Seva ya malipo ilirudisha HTTP ${response.code}"
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "HarakaPay status check error: ${e.message}", e)
+            return@withContext HarakaPayStatusResponse(
+                success = false,
+                status = "unknown",
+                orderId = trimmedOrderId,
+                error = "Hitilafu ya mtandao wakati wa kuthibitisha malipo."
+            )
         }
-
-        return@withContext HarakaPayStatusResponse(false, "unknown", orderId, error = "Haikuweza kuangalia hali ya malipo")
     }
 
     /**
@@ -181,5 +287,12 @@ object HarakaPayService {
             clean.length == 9 -> "0$clean"
             else -> clean
         }
+    }
+
+    /**
+     * Validates Tanzanian mobile money numbers (06XXXXXXXX / 07XXXXXXXX).
+     */
+    fun isValidTanzanianPhone(phone: String): Boolean {
+        return TZ_PHONE_REGEX.matches(sanitizeTanzanianPhone(phone))
     }
 }

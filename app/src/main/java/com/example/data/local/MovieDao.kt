@@ -55,6 +55,9 @@ interface MovieDao {
     @Query("DELETE FROM admin_channels WHERE id = :id")
     suspend fun deleteAdminChannel(id: String)
 
+    @Query("DELETE FROM admin_channels")
+    suspend fun clearAllAdminChannels()
+
     // User Accounts Authentication
     @Query("SELECT * FROM user_accounts WHERE isLoggedIn = 1 LIMIT 1")
     fun getActiveUser(): Flow<UserAccountEntity?>
@@ -73,6 +76,12 @@ interface MovieDao {
 
     @Query("SELECT COUNT(*) FROM user_accounts")
     suspend fun getUserAccountsCount(): Int
+
+    @Query("SELECT * FROM user_accounts ORDER BY createdTimestamp DESC")
+    fun getAllUsers(): Flow<List<UserAccountEntity>>
+
+    @Query("DELETE FROM user_accounts WHERE phoneNumber = :phone")
+    suspend fun deleteUserByPhone(phone: String)
 
     // Admin Categories
     @Query("SELECT * FROM admin_categories ORDER BY addedTimestamp ASC")
